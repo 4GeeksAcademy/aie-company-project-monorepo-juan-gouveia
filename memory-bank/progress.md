@@ -215,9 +215,9 @@ El procesador de reportes de incidentes (`scripts/incident-report/`) está compl
 
 **Script nocturno de telemetría (ticket #DEV-53) completado en la rama `feature/nightly-export`**, creada desde `feature/pipeline-production` (`c53b4d0`) el 2026-11-24, con el PR #28 abierto contra `feature/pipeline-production` (head `35f88dd`, etiqueta `cronjob`). `scripts/nightly_export.py` se ejecuta cada noche fuera de la API (servicio `nightly-scheduler` con supercronic, `0 8 * * *` UTC): exporta a CSV los `telemetry_events` del día anterior en UTC (o de `TARGET_DATE`), lanza el pipeline del Hito 6 como subproceso y registra cada ejecución en `ops.job_runs` (`pending → processing → completed | failed`), con `processing` como único lock e idempotencia por `(job_name, target_date)`. La lógica de estado está en el paquete `services/jobs/` (`job_runner`), la tabla en la migración 006 (esquema `ops`, rol `nightly_jobs`) y el pipeline del Hito 6 pierde su horario de los lunes y gana `--trigger scheduled`. Verificado contra Supabase en 10 casos (ejecución, duplicado, dos instancias a la vez, fallo, reintento, kill y recuperación, contenedor). Decisiones N1 a N12 en `docs/_private/plan-script-nocturno.md`; divergencias y criterios en `docs/BRIEFING_DIVERGENCES.md`, sección 22.
 
-**Cola de tareas asíncronas (ticket #DEV-55) completada en la rama `feature/async-tasks`**, creada desde `feature/nightly-export` (`35f88dd`) el 2026-11-24; el PR, pendiente de abrir, irá contra `feature/nightly-export`, con la etiqueta `async-tasks`. El informe técnico de telemetría, la operación más lenta medida, pasa a ser una tarea de Celery: la API la encola en Redis y responde `202` con un `task_id`, un worker independiente la ejecuta y `GET /tasks/{task_id}` devuelve su estado. Los fallos que agotan los reintentos acaban en una Dead Letter Queue registrada en Supabase, y Flower permite seguir la cola. Las 8 fases están hechas y los 8 criterios de evaluación, verificados en Docker contra Supabase (2026-11-25); divergencias, decisiones T1 a T14 y la tabla de criterios en `docs/BRIEFING_DIVERGENCES.md`, sección 23. Cómo levantar y detener el worker: README raíz.
+**Cola de tareas asíncronas (ticket #DEV-55) completada en la rama `feature/async-tasks`**, creada desde `feature/nightly-export` (`35f88dd`) el 2026-11-24, con el PR #29 (head `278a27c`, etiqueta `async-tasks`), fusionado en `main` el 2026-11-30. El informe técnico de telemetría, la operación más lenta medida, pasa a ser una tarea de Celery: la API la encola en Redis y responde `202` con un `task_id`, un worker independiente la ejecuta y `GET /tasks/{task_id}` devuelve su estado. Los fallos que agotan los reintentos acaban en una Dead Letter Queue registrada en Supabase, y Flower permite seguir la cola. Las 8 fases están hechas y los 8 criterios de evaluación, verificados en Docker contra Supabase (2026-11-25); divergencias, decisiones T1 a T14 y la tabla de criterios en `docs/BRIEFING_DIVERGENCES.md`, sección 23. Cómo levantar y detener el worker: README raíz.
 
-**Pull requests (comprobados en GitHub el 2026-11-18).** Forman una cadena: cada PR parte de la rama del anterior.
+**Pull requests (comprobados en GitHub el 2026-11-30).** Formaron una cadena, en la que cada PR partía de la rama del anterior; ya no queda ninguno abierto.
 
 | PR | Rama → destino | Estado |
 |---|---|---|
@@ -232,21 +232,22 @@ El procesador de reportes de incidentes (`scripts/incident-report/`) está compl
 | #14 Hito 5: inventario con SQLModel y Supabase | `feature/inventory-orm` → `main` | ✅ Fusionado (2026-11-18) |
 | #15 Hito 5, fase frontend: inventario en el backoffice | `feature/inventory-frontend` → `main` | ✅ Fusionado (2026-11-18) |
 | #16 Navegación del backoffice | `feature/backoffice-navigation` → `main` | ✅ Fusionado (2026-11-18) |
-| #17 Contenedorización del monorepo (#infra-40) | `feature/dockerize` → `main` | ⏳ Abierto (2026-11-17) |
-| #18 Auditoría de rendimiento de ambos frontends | `feature/performance-audit` → `feature/dockerize` | ⏳ Abierto (2026-11-17) |
-| #19 Auditoría de serialización del backend | `feature/serialization-audit` → `feature/performance-audit` | ⏳ Abierto (2026-11-18) |
-| #20 Estrategia de caching de la API y el backoffice | `feature/caching-optimisation` → `feature/serialization-audit` | ⏳ Abierto (2026-11-18) |
-| #21 Plan de Telemetría | `feature/telemetry-plan` → `feature/caching-optimisation` | ⏳ Abierto (2026-11-18) |
-| #22 Captura de eventos de telemetría | `feature/telemetry-capture` → `feature/telemetry-plan` | ⏳ Abierto (2026-11-19) |
-| #23 Almacenamiento de eventos de telemetría | `feature/telemetry-storage` → `feature/telemetry-capture` | ⏳ Abierto (2026-11-19) |
-| #24 Reporte técnico de telemetría | `feature/telemetry-report` → `feature/telemetry-storage` | ⏳ Abierto (2026-11-20) |
-| #25 Diseño del pipeline de desempeño de negocio | `feature/pipeline-design` → `feature/telemetry-report` | ⏳ Abierto (2026-11-23) |
-| #26 Pipeline de desempeño de negocio resiliente | `feature/pipeline-implementation` → `feature/pipeline-design` | ⏳ Abierto (2026-11-23) |
-| #27 Pipeline a producción: subflows, tests y dashboard | `feature/pipeline-production` → `feature/pipeline-implementation` | ⏳ Abierto (2026-11-23) |
-| #28 Script nocturno de telemetría (#DEV-53) | `feature/nightly-export` → `feature/pipeline-production` | ⏳ Abierto (2026-11-24) |
+| #17 Contenedorización del monorepo (#infra-40) | `feature/dockerize` → `main` | ✅ Fusionado (2026-11-30) |
+| #18 Auditoría de rendimiento de ambos frontends | `feature/performance-audit` → `main` | ✅ Fusionado (2026-11-30) |
+| #19 Auditoría de serialización del backend | `feature/serialization-audit` → `main` | ✅ Fusionado (2026-11-30) |
+| #20 Estrategia de caching de la API y el backoffice | `feature/caching-optimisation` → `main` | ✅ Fusionado (2026-11-30) |
+| #21 Plan de Telemetría | `feature/telemetry-plan` → `main` | ✅ Fusionado (2026-11-30) |
+| #22 Captura de eventos de telemetría | `feature/telemetry-capture` → `main` | ✅ Fusionado (2026-11-30) |
+| #23 Almacenamiento de eventos de telemetría | `feature/telemetry-storage` → `main` | ✅ Fusionado (2026-11-30) |
+| #24 Reporte técnico de telemetría | `feature/telemetry-report` → `main` | ✅ Fusionado (2026-11-30) |
+| #25 Diseño del pipeline de desempeño de negocio | `feature/pipeline-design` → `main` | ✅ Fusionado (2026-11-30) |
+| #26 Pipeline de desempeño de negocio resiliente | `feature/pipeline-implementation` → `main` | ✅ Fusionado (2026-11-30) |
+| #27 Pipeline a producción: subflows, tests y dashboard | `feature/pipeline-production` → `main` | ✅ Fusionado (2026-11-30) |
+| #28 Script nocturno de telemetría (#DEV-53) | `feature/nightly-export` → `main` | ✅ Fusionado (2026-11-30) |
+| #29 Cola de tareas asíncronas (#DEV-55) | `feature/async-tasks` → `main` | ✅ Fusionado (2026-11-30) |
 
-- **Orden de merge:** del #6 al #16 ya están fusionados (el #8 a #16, el 2026-11-18). Quedan del #17 al #28, en ese orden, con "Create a merge commit" (sin squash ni rebase), para que el PR siguiente no repita commits ni dé conflictos. Al fusionar cada uno hay que borrar su rama de origen ("Delete branch"): así GitHub cambia a `main` el destino del siguiente PR.
-- **Ramas (2026-11-18):** las ramas fusionadas, incluida `directorio-prov`, están borradas en local y en GitHub. Quedan `main` (al día con `origin/main`), `feature/dockerize`, `feature/performance-audit`, `feature/serialization-audit`, `feature/caching-optimisation`, `feature/telemetry-plan`, `feature/telemetry-capture`, `feature/telemetry-storage` y `feature/telemetry-report`.
+- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge es `9ba8a31`.
+- **Ramas (2026-11-30):** todas las ramas fusionadas están borradas en local y en GitHub; solo queda `main`, más la rama de la tarea en curso.
 
 ### 1. Contexto y Configuración Inicial
 
@@ -388,7 +389,9 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
 
 ### Inmediatos (Sprint Actual)
 
-0. **Cola de tareas asíncronas con Redis y Celery, ticket #DEV-55 (rama `feature/async-tasks`)** — Completada (2026-11-25), desde `feature/nightly-export` (`35f88dd`); el PR, pendiente de abrir, irá contra `feature/nightly-export`, con la etiqueta `async-tasks` y la captura de Flower. Briefing en `docs/_private/briefing-tareas-asincronas.md`; decisiones aprobadas (detalle en `docs/_private/plan-tareas-asincronas.md`):
+0. **Actualización de seguridad de Next.js (rama `feature/next-security-update`)** — En curso (2026-11-30), desde `main` (`9ba8a31`) una vez fusionada toda la cadena de PR. `next` y `eslint-config-next` pasan de 16.3.5 a 16.4.6 (versión exacta, sin cambio de versión mayor) en `uis/backoffice` y `uis/website`, más `npm audit fix` sin `--force` (`sharp` 0.35.6, `zod` 4.6.7, `source-map-js` 1.3.0 y `typescript-eslint` 8.74.0, indirectas). `npm audit`: el website queda en 0 avisos; el backoffice, en 18 moderados, todos de la cadena de Jest (solo de desarrollo; su arreglo exige bajar Jest a 29, un cambio de versión mayor). Verificado: `lint`, `tsc` y `build` en las dos apps, 394 pruebas Jest en el backoffice, el icono de `next/og` (`/icon`) sigue prerenderizándose como PNG, y con `next start` responden 200 `/`, `/registro` e `/icon` del website y `/`, `/login`, `/inventario`, `/telemetria` y `/reporte-semanal` del backoffice. Las menciones a 16.3.5 en `audit/AUDIT.md`, `docs/BRIEFING_DIVERGENCES.md` y `uis/start.sh` se mantienen: registran la versión con la que se midió o se decidió.
+
+0. **Cola de tareas asíncronas con Redis y Celery, ticket #DEV-55 (rama `feature/async-tasks`)** — Completada (2026-11-25), desde `feature/nightly-export` (`35f88dd`); PR #29, con la etiqueta `async-tasks` y la captura de Flower, fusionado en `main` el 2026-11-30. Briefing en `docs/_private/briefing-tareas-asincronas.md`; decisiones aprobadas (detalle en `docs/_private/plan-tareas-asincronas.md`):
    - **Operación (T1):** `GET /telemetry/report`. Medido con `api.timing` (1 calentamiento + 30 peticiones): 266 ms de mediana con 197 eventos, y crece con la telemetría acumulada. `POST /incidents/analyze` se queda en 224 ms con un CSV de 4,9 MB, cerca de su máximo de 5 MB. Hallazgo aparte: `analyze` es `async def` con trabajo síncrono y bloquea el event loop.
    - **Endpoint (T2, T14):** `POST /telemetry/report` → `202 {"task_id"}`, sin `GET`. Los mismos parámetros devuelven el mismo `task_id` mientras la tarea vive y 60 s después de un `success`, un registro en Redis que sustituye a la caché en memoria (`X-Cache` se retira).
    - **Paquete (T3):** `services/tasks/` (`brasaland-tasks`, uv) con `brasaland_tasks/celery_app.py`; la API encola con `send_task` por nombre.
@@ -554,7 +557,7 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
   - el token vive en `localStorage`, como exige el ticket, así que un script inyectado podría leerlo (la propuesta 5.2 preveía una cookie `httpOnly`);
   - el registro es abierto, así que cualquiera puede crearse una cuenta `user`, y no hay permisos por herramienta;
   - la comprobación de sesión es del navegador; la protección de los datos está en la API.
-- **Next.js vulnerable en las dos aplicaciones** (`npm audit`, 2026-11-10): `uis/backoffice` y `uis/website` usan `next` 16.3.5, con avisos críticos de ejecución remota de código (optimización de imágenes con SVG, `use cache`, `next/og`) y otros altos (SSRF, DoS, envenenamiento de caché). El arreglo es `next` y `eslint-config-next` 16.4.6, sin cambio de versión mayor, más `npm audit fix` sin `--force` para `sharp`, `zod` y `source-map-js` (dependencias indirectas). **Decisión:** hacerlo en una rama propia desde `main` cuando no quede ningún PR de la cadena pendiente de fusionar, y verificar `lint`, `build`, pruebas y las vistas principales de las dos aplicaciones. Hasta entonces, no desplegar ninguna de las dos. Los avisos bajos y moderados que añadió Jest (AUTH-088) son solo de desarrollo.
+- **Next.js vulnerable en las dos aplicaciones** (`npm audit`, 2026-11-10): `next` 16.3.5 tenía avisos críticos de ejecución remota de código (optimización de imágenes con SVG, `use cache`, `next/og`) y otros altos (SSRF, DoS, envenenamiento de caché). **Resuelto en la rama `feature/next-security-update` (2026-11-30)** con `next` y `eslint-config-next` 16.4.6 y `npm audit fix` sin `--force`; queda pendiente de fusionar. Siguen 18 avisos moderados de Jest en el backoffice, solo de desarrollo: su arreglo exige bajar a Jest 29, un cambio de versión mayor.
 - **Dependencia temporal del backoffice**: mientras exista `packages/brasa-core`, se construye desde la raíz del repositorio, y los cambios en el paquete también deben comprobar `uis/backoffice`.
 
 ---

@@ -6,7 +6,7 @@
 
 | Tecnología | Versión | Uso |
 |---|---|---|
-| **Next.js** | 16.3.5 | Framework principal con App Router |
+| **Next.js** | 16.4.6 | Framework principal con App Router |
 | **React** | 19.2.8 | Librería de UI |
 | **TypeScript** | ^5 | Tipado estático |
 | **Tailwind CSS** | ^4 | Estilos utilitarios |
