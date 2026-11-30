@@ -1,0 +1,63 @@
+{
+  "name": "backoffice-gestor-incidencias",
+  "mode": "desktop",
+  "url": "http://localhost:3001/gestor-incidencias",
+  "runs": [
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 212,
+      "lcpMs": 678,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 212,
+      "ttfbMs": 126,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3001/gestor-incidencias"
+    },
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 219,
+      "lcpMs": 688,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 254,
+      "ttfbMs": 129,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3001/gestor-incidencias"
+    },
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 213,
+      "lcpMs": 685,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 213,
+      "ttfbMs": 126,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3001/gestor-incidencias"
+    }
+  ],
+  "median": {
+    "performance": 100,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100,
+    "fcpMs": 219,
+    "lcpMs": 688,
+    "tbtMs": 0,
+    "cls": 0,
+    "siMs": 254,
+    "ttfbMs": 129,
+    "lighthouse": "13.5.0",
+    "finalUrl": "http://localhost:3001/gestor-incidencias"
+  }
+}

@@ -1140,7 +1140,7 @@ Se revirtió y no lleva commit; el análisis completo está en `REPORT.md` §3.2
 
 ### 6. Fuera de alcance
 
-- **Next.js 16.4.6:** la actualización de seguridad pendiente se aplicará cuando se fusione la cadena de PR, y conviene volver a medir entonces con la misma versión de Lighthouse.
+- **Next.js 16.4.6:** la actualización de seguridad se aplicó cuando se fusionó la cadena de PR (2026-11-30), y se volvió a medir con la misma versión de Lighthouse: es una comparación A/B con el mismo código, Chrome 158 y la telemetría desactivada (`audit/REPORT.md`, sección 10).
 - **Problemas P4 y P5:** el CSS que bloquea el render y el JS del framework no se corrigen. Exigirían cambiar la arquitectura o la compilación, y la consigna prohíbe reestructurar.
 
 ### 7. Pull Request contra la rama anterior
