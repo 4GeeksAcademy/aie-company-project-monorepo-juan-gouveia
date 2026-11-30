@@ -1,0 +1,63 @@
+{
+  "name": "backoffice-home",
+  "mode": "desktop",
+  "url": "http://localhost:3001/",
+  "runs": [
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 225,
+      "lcpMs": 649,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 225,
+      "ttfbMs": 133,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3001/"
+    },
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 215,
+      "lcpMs": 648,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 215,
+      "ttfbMs": 127,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3001/"
+    },
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 218,
+      "lcpMs": 676,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 218,
+      "ttfbMs": 129,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3001/"
+    }
+  ],
+  "median": {
+    "performance": 100,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100,
+    "fcpMs": 215,
+    "lcpMs": 648,
+    "tbtMs": 0,
+    "cls": 0,
+    "siMs": 215,
+    "ttfbMs": 127,
+    "lighthouse": "13.5.0",
+    "finalUrl": "http://localhost:3001/"
+  }
+}

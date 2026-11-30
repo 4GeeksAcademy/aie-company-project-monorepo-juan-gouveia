@@ -980,7 +980,7 @@ Las diferencias vienen de la estructura del monorepo, de Windows y de un cambio 
 | Despliegue a producción | Desplegar el stack en el VPS y aportar evidencia | Fuera de alcance; sin modo de producción ni `docker-compose.prod.yml` | Ese apartado se eliminó de la consigna |
 | Paquetes locales | — | `packages/shared` y `packages/brasa-core` llegan a las imágenes como `additional_contexts` de Compose, y las imágenes reproducen la estructura `/repo/...` | Están fuera de `/uis` y `/services`, que son los contextos de build que pide la consigna |
 | `requirements.txt` | La API instala desde `requirements.txt` | `services/requirements.txt` se genera desde `uv.lock`; el paquete local `brasaland-shared` se instala aparte, en modo editable | La API gestiona sus dependencias con `pyproject.toml` y `uv.lock`; así no hay dos fuentes de verdad |
-| Next.js en Docker | `next dev` para ambas apps | `next dev --webpack` en el contenedor; fuera de Docker sigue Turbopack | Turbopack (Next 16.3.5) no detecta los cambios en los bind mounts |
+| Next.js en Docker | `next dev` para ambas apps | ~~`next dev --webpack` en el contenedor~~ Resuelta: desde Next 16.4.6 (2026-11-30), `next dev` con Turbopack, como pide la consigna | Turbopack (Next 16.3.5) no detectaba los cambios en los bind mounts |
 | Sondeo de archivos | — | `watchOptions.pollIntervalMs` en los dos `next.config.ts` (solo si existe `NEXT_WATCH_POLL_INTERVAL_MS`) y `WATCHFILES_FORCE_POLLING` en la API | Docker Desktop no propaga los eventos de archivos de Windows ni de macOS |
 | Puesta en marcha | `docker compose up` "sin pasos adicionales" | `cp .env.example .env` y rellenar los secretos, una vez; después, `docker compose up` | Los secretos no pueden estar en el repositorio |
 | Pull Request | Desde la rama hacia `main` | Contra `feature/backoffice-navigation`, la rama anterior de la cadena | Los PR anteriores siguen abiertos; al fusionarlos, GitHub cambia el destino a `main` |
@@ -1016,6 +1016,19 @@ La consigna pide `next dev` para las dos apps. Next 16 usa Turbopack por defecto
 En el host, la misma prueba sí funciona. Con `next dev --webpack` y sondeo, un cambio hecho desde Windows se ve sin reconstruir. `start.sh` arranca así las dos apps. Webpack lee el mismo `watchOptions.pollIntervalMs` de `next.config.ts`, así que no hacen falta más cambios. Fuera de Docker, `npm run dev` sigue con Turbopack.
 
 **Coste:** en Docker compila otro bundler que en el host (algo más lento, y con alguna diferencia posible de comportamiento). `next build` no cambia. Si una versión futura de Next corrige el sondeo de Turbopack, basta con quitar `--webpack` de `start.sh`.
+
+**Resuelta con Next 16.4.6 (2026-11-30).** Con Next 16.4.6 se repitió la prueba en un contenedor con la misma configuración que `uis`, primero con webpack (control) y después con Turbopack, haciendo 3 ediciones seguidas por caso:
+
+| Caso | webpack (control) | Turbopack, con sondeo | Turbopack, sin sondeo |
+|---|---|---|---|
+| `website /registro`, cambio desde Windows | 3/3 (2 s) | 3/3 (2 s) | 0/3 |
+| `backoffice /login`, cambio desde Windows | 3/3 (2–3 s) | 3/3 (2 s) | 0/3 |
+| `packages/brasa-core` en `/funciones`, cambio desde Windows | 3/3 (2–4 s) | 3/3 (5–6 s) | 0/3 |
+| Los tres, con el cambio hecho dentro del contenedor | — | 9/9 (0–5 s) | — |
+| Carpeta nueva en `app/` (ruta nueva) | no se sirve | no se sirve | — |
+| CPU y memoria en reposo (`docker stats`) | 13–18 %, 1,32 GiB | ~7 %, 637 MiB | — |
+
+Con el sondeo, Turbopack ya detecta los cambios, y sin él no detecta ninguno: el sondeo sigue siendo necesario (sección 5). Las rutas nuevas siguen sin servirse sin `docker compose restart uis`, igual que con webpack, como ya advierte el README del backoffice. Así que `start.sh` vuelve a `next dev` sin `--webpack`, como pide la consigna, y consume la mitad de CPU y memoria en reposo. Turbopack avisa al arrancar de `watch error` en rutas que no existen (`src/`, algunas carpetas de `node_modules`); son inofensivos.
 
 ### 5. Sondeo de archivos
 
@@ -1140,7 +1153,7 @@ Se revirtió y no lleva commit; el análisis completo está en `REPORT.md` §3.2
 
 ### 6. Fuera de alcance
 
-- **Next.js 16.4.6:** la actualización de seguridad pendiente se aplicará cuando se fusione la cadena de PR, y conviene volver a medir entonces con la misma versión de Lighthouse.
+- **Next.js 16.4.6:** la actualización de seguridad se aplicó cuando se fusionó la cadena de PR (2026-11-30), y se volvió a medir con la misma versión de Lighthouse: es una comparación A/B con el mismo código, Chrome 158 y la telemetría desactivada (`audit/REPORT.md`, sección 10).
 - **Problemas P4 y P5:** el CSS que bloquea el render y el JS del framework no se corrigen. Exigirían cambiar la arquitectura o la compilación, y la consigna prohíbe reestructurar.
 
 ### 7. Pull Request contra la rama anterior

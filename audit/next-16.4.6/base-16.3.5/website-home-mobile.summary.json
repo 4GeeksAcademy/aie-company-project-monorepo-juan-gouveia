@@ -1,0 +1,63 @@
+{
+  "name": "website-home",
+  "mode": "mobile",
+  "url": "http://localhost:3000/",
+  "runs": [
+    {
+      "performance": 96,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 839,
+      "lcpMs": 2591,
+      "tbtMs": 116,
+      "cls": 0,
+      "siMs": 858,
+      "ttfbMs": 494,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3000/"
+    },
+    {
+      "performance": 97,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 763,
+      "lcpMs": 2569,
+      "tbtMs": 52,
+      "cls": 0,
+      "siMs": 763,
+      "ttfbMs": 456,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3000/"
+    },
+    {
+      "performance": 95,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 767,
+      "lcpMs": 2793,
+      "tbtMs": 86,
+      "cls": 0,
+      "siMs": 767,
+      "ttfbMs": 458,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3000/"
+    }
+  ],
+  "median": {
+    "performance": 96,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100,
+    "fcpMs": 839,
+    "lcpMs": 2591,
+    "tbtMs": 116,
+    "cls": 0,
+    "siMs": 858,
+    "ttfbMs": 494,
+    "lighthouse": "13.5.0",
+    "finalUrl": "http://localhost:3000/"
+  }
+}

@@ -160,7 +160,7 @@ Mediana por métrica de 3 ejecuciones; en negrita, lo que cambia.
 
 - **Datos de campo:** no hay CrUX para `localhost` ni RUM. En producción convendría medir LCP, INP y CLS reales con la librería `web-vitals` (`performance/references/RUM.md`) antes de priorizar nuevas optimizaciones.
 - **JS del framework (P5):** la vía para el LCP simulado en móvil es reducir el runtime cargado antes del primer pintado. Es una decisión de arquitectura y compilación, no de esta auditoría.
-- **Actualizar Next a 16.4.6 (parche de seguridad pendiente):** quedó fuera para no contaminar la comparación. Al aplicarlo, conviene repetir estas mediciones con la misma versión de Lighthouse.
+- **Actualizar Next a 16.4.6 (parche de seguridad):** quedó fuera para no contaminar la comparación. Se aplicó el 2026-11-30 y se volvió a medir con la misma versión de Lighthouse (sección 10).
 - **Extender R1 y R2:** quedan sin migrar las páginas del tracker (`talento`), que siguen una variante del patrón de carga, y los hooks ligados a un id. Se pueden migrar si el patrón se repite más.
 
 ## 9. Criterios de evaluación
@@ -174,3 +174,49 @@ Mediana por métrica de 3 ejecuciones; en negrita, lo que cambia.
 | Evidencia de uso de las skills instaladas | Sección 7 y la referencia de skill en cada problema de `AUDIT.md` |
 | Correcciones que atacan causas reales | P1 reserva el espacio del contenido dinámico; P3 añade el recurso que faltaba; P2 se revirtió al no mostrar mejora |
 | Calidad del código sin regresiones | 170/170 pruebas, `tsc` y `eslint` limpios, builds de producción, pruebas de humo y de error en el navegador; el único cambio de métrica (TBT de `/registro`) está explicado en la nota ¹ |
+
+## 10. Nueva medición con Next 16.4.6 (2026-11-30)
+
+Next pasó de 16.3.5 a 16.4.6 por seguridad (avisos críticos de ejecución remota de código; commit `70747f4`). Se repitieron las 6 mediciones de `after/` para ver el efecto de la versión.
+
+### Diseño: A/B con el mismo código
+
+Desde `after/` (2026-11-17) han cambiado muchas más cosas que Next: caching, telemetría, el dashboard semanal y los datos. Comparar 16.4.6 solo con `after/` mezclaría todos esos efectos. Por eso se midieron dos compilaciones en la misma sesión, donde lo único que cambia es la versión de Next:
+
+| | Código | Next | Evidencia |
+|---|---|---|---|
+| **A** (base) | `main` en `9ba8a31`, en un worktree temporal con `npm ci` | 16.3.5 | [`next-16.4.6/base-16.3.5/`](next-16.4.6/base-16.3.5/) |
+| **B** | `70747f4` (esta rama) | 16.4.6 | [`next-16.4.6/16.4.6/`](next-16.4.6/16.4.6/) |
+
+Condiciones iguales a las de la sección 2: `build` + `start` fuera de Docker, Lighthouse 13.5.0 en el CLI, perfil de Chrome nuevo en cada ejecución, mediana de 3 y la misma API local. Hay tres diferencias con la auditoría original, comunes a A y B:
+
+- **Chrome 158**, en lugar de 157. Es el navegador instalado y afecta igual a A y a B.
+- **Telemetría desactivada en las dos compilaciones** (`NEXT_PUBLIC_TELEMETRY_ENDPOINT` en blanco al compilar; se comprobó que el endpoint no está en el bundle). Así las mediciones no escriben eventos de prueba en Supabase.
+- **Sin capturas de DevTools:** solo CLI. Los JSON se abren en el [visor de Lighthouse](https://googlechrome.github.io/lighthouse/viewer/).
+
+La cuenta temporal del backoffice (rol `user`) se borró al terminar, restaurando la copia de `auth-db.json` con la API parada; el hash coincide con el original.
+
+### Resultados
+
+Mediana de 3; el rango aparece entre paréntesis cuando las ejecuciones no coinciden.
+
+| Página | Modo | Performance A → B | LCP A → B | TBT A → B | Transferido A → B |
+|---|---|---|---|---|---|
+| website `/` | móvil | 96 (95–97) → 97 (97–99) | 2,59 → 2,62 s | 116 (52–116) → 38 (38–62) ms | 303 → 303 KB |
+| website `/` | escritorio | 100 → 100 | 0,55 → 0,55 s | 0 → 0 ms | 293 → 294 KB |
+| website `/registro` | móvil | 98 → 98 | 2,27 → 2,25 s | 104 (95–104) → 90 (90–114) ms | 192 → 192 KB |
+| website `/registro` | escritorio | 100 → 100 | 0,48 → 0,48 s | 0 → 0 ms | 190 → 190 KB |
+| backoffice `/` | escritorio | 100 → 100 | 0,66 → 0,65 s | 0 → 0 ms | **315 → 298 KB** |
+| backoffice `/gestor-incidencias` | escritorio | 100 → 100 | 0,69 → 0,68 s | 0 → 0 ms | **3610 → 564 KB** |
+
+En las 12 mediciones, Accessibility, Best Practices y SEO dan 100, el CLS es 0 y el FCP no cambia (0,21 s en escritorio y 0,76–0,84 s en móvil). El JavaScript pesa lo mismo: 168 KB en el website y 220–241 KB en el backoffice, con menos de 1 KB de diferencia.
+
+### Lectura
+
+1. **Puntuaciones y Core Web Vitals: sin cambios.** Las diferencias de LCP están dentro de 40 ms y los rangos de TBT de A y B se solapan, así que se deben a la variación de la simulación de Lighthouse en móvil (ver la nota ¹ de la sección 5), no a la versión.
+2. **Compresión: 16.4.6 comprime respuestas que 16.3.5 servía sin comprimir.** Es el único cambio medible, y se confirmó fuera de Lighthouse con `curl` y `Accept-Encoding: gzip`:
+   - `GET /api/incidents` del BFF (`app/api/[...path]/route.ts`): 16.3.5 responde sin `Content-Encoding` (3,4 MB); 16.4.6, con gzip (307 KB, 11 veces menos).
+   - `favicon.ico`: 25,3 KB → 9,5 KB transferidos.
+3. **El listado de incidencias pesa 3,4 MB sin comprimir.** No depende de la versión: la API lo devuelve completo, sin paginar ni comprimir (`content-length: 3408625`), porque TinyDB tiene cargadas las 10 097 incidencias de prueba (`VOL-`) que se añadieron para medir el caching. Por eso la página no es comparable con `after/` (282 KB), que es anterior a esos datos. Con 16.4.6 el navegador recibe la respuesta comprimida, pero la API sigue serializando y enviando al BFF los 3,4 MB.
+
+**Conclusión:** la actualización de seguridad no empeora ninguna métrica. Además, reduce lo que se transfiere en las vistas del backoffice que leen datos a través del BFF.

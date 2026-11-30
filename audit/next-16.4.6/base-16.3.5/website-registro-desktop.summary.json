@@ -1,0 +1,63 @@
+{
+  "name": "website-registro",
+  "mode": "desktop",
+  "url": "http://localhost:3000/registro",
+  "runs": [
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 208,
+      "lcpMs": 479,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 208,
+      "ttfbMs": 124,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3000/registro"
+    },
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 210,
+      "lcpMs": 480,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 234,
+      "ttfbMs": 125,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3000/registro"
+    },
+    {
+      "performance": 100,
+      "accessibility": 100,
+      "bestPractices": 100,
+      "seo": 100,
+      "fcpMs": 207,
+      "lcpMs": 479,
+      "tbtMs": 0,
+      "cls": 0,
+      "siMs": 220,
+      "ttfbMs": 124,
+      "lighthouse": "13.5.0",
+      "finalUrl": "http://localhost:3000/registro"
+    }
+  ],
+  "median": {
+    "performance": 100,
+    "accessibility": 100,
+    "bestPractices": 100,
+    "seo": 100,
+    "fcpMs": 210,
+    "lcpMs": 480,
+    "tbtMs": 0,
+    "cls": 0,
+    "siMs": 234,
+    "ttfbMs": 125,
+    "lighthouse": "13.5.0",
+    "finalUrl": "http://localhost:3000/registro"
+  }
+}
