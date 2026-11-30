@@ -96,7 +96,7 @@ Creating `.env` is the only manual step: secrets cannot live in Git. If `SECRET_
 | `flower` | Task queue monitor | http://localhost:5555 |
 
 - **Service-to-service calls use the service name.** The backoffice proxy (BFF) calls `http://api:8000/api/v1` (`API_BASE_URL`). URLs used by the browser (`NEXT_PUBLIC_API_BASE_URL`, `FRONTEND_URL`) stay as `localhost` URLs.
-- **Hot reload:** the code is bind-mounted, so changes on the host show up without rebuilding. Docker Desktop does not forward file events from Windows or macOS, so both services poll for changes (`NEXT_WATCH_POLL_INTERVAL_MS`, `WATCHFILES_FORCE_POLLING`). In Docker, Next.js runs with webpack (`next dev --webpack`) because Turbopack does not detect changes on bind mounts; outside Docker, `npm run dev` still uses Turbopack.
+- **Hot reload:** the code is bind-mounted, so changes on the host show up without rebuilding. Docker Desktop does not forward file events from Windows or macOS, so both services poll for changes (`NEXT_WATCH_POLL_INTERVAL_MS`, `WATCHFILES_FORCE_POLLING`). Next.js uses Turbopack, as it does outside Docker (up to Next 16.3.5 it needed `--webpack`, because Turbopack did not pick up those changes).
 - **Data:** the TinyDB files in `services/brasaland-api/storage/` are the same ones the API uses outside Docker. The inventory is in Supabase, outside the stack.
 - **Each service gets only its own variables**, interpolated from `.env`. Next.js also loads `uis/backoffice/.env.local` from the mounted folder, but Compose's variables take precedence.
 

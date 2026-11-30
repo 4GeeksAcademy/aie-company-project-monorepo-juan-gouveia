@@ -11,9 +11,9 @@ cd "$(dirname "$0")"
 
 # Lanza `next dev` en una aplicación y escribe su salida con prefijo. La salida pasa por un FIFO para
 # que $! sea el PID de Next.js (y no el del filtro), y así poder enviarle las señales.
-# En Docker se usa webpack (--webpack) en lugar de Turbopack: Turbopack (Next 16.3.5) no detecta los
-# cambios en los bind mounts, ni con sondeo; webpack sí, con el watchOptions.pollIntervalMs de
-# next.config.ts. Fuera de Docker, `npm run dev` sigue con Turbopack.
+# Usa Turbopack, como `npm run dev` fuera de Docker. Los cambios de los bind mounts se detectan por
+# sondeo, con el watchOptions.pollIntervalMs de next.config.ts. Hasta Next 16.3.5 hacía falta --webpack:
+# Turbopack no los detectaba ni con sondeo (docs/BRIEFING_DIVERGENCES.md, contenedorización, 4).
 # Uso: start_app <nombre> <puerto>; deja el PID en la variable APP_PID.
 start_app() {
   name=$1
@@ -22,7 +22,7 @@ start_app() {
   rm -f "$fifo"
   mkfifo "$fifo"
   awk -v prefix="[$name] " '{ print prefix $0; fflush() }' < "$fifo" &
-  (cd "$name" && exec ./node_modules/.bin/next dev --webpack -H 0.0.0.0 -p "$port") > "$fifo" 2>&1 &
+  (cd "$name" && exec ./node_modules/.bin/next dev -H 0.0.0.0 -p "$port") > "$fifo" 2>&1 &
   APP_PID=$!
 }
 
