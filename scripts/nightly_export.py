@@ -38,6 +38,8 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import DateTime, Engine, bindparam, text
+
 from brasaland_jobs.job_runner import (
     DEFAULT_STALE_MINUTES,
     create_jobs_engine,
@@ -46,7 +48,6 @@ from brasaland_jobs.job_runner import (
 )
 from brasaland_jobs.logs import configure_logging
 from brasaland_pipelines.runs import DEFAULT_LOOKBACK_WEEKS, compute_weeks
-from sqlalchemy import DateTime, Engine, bindparam, text
 
 JOB_NAME = "nightly_export"
 REPO_ROOT = Path(__file__).resolve().parent.parent

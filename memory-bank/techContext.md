@@ -180,6 +180,10 @@ Las reglas de validación de negocio (para MenuItem, SaleTransaction, Location) 
 
 Se usa `eslint-config-next` con las variantes `core-web-vitals` y `typescript`, ignorando `.next/`, `out/`, `build/`, `next-env.d.ts`.
 
+### 8. Ruff para el código Python
+
+Un único `ruff.toml` en la raíz cubre los ocho proyectos Python, que tienen entornos separados: se ejecuta con `uvx ruff@0.17.6 check .`, sin instalar nada. Fija la versión (`required-version = "==0.17.6"`; con otra, Ruff se niega a ejecutarse) y usa sus reglas por defecto, con `target-version = "py311"`. Particularidades: los paquetes del monorepo (`app`, `brasaland_*` y `tests`) se declaran como propios porque se instalan con un nombre distinto del de su carpeta; las dependencias de FastAPI (`Depends`, `Query`, `File`…) están permitidas en B008, y PLE1205 se desactiva en `services/jobs/job_runner.py` (su registrador propio no es `logging`). No se usa `ruff format` y no hay comprobación en CI (`workflows/` es un área protegida).
+
 ---
 
 ## Restricciones Técnicas

@@ -17,9 +17,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "shared"))
 
-# FIELDS, EXPORT_COLUMNS y validate_record no se usan aquí: se reexportan para las pruebas.
-from brasaland_shared.incidents.analysis import (  # noqa: E402
-    EXPORT_COLUMNS,
+# FIELDS, EXPORT_COLUMNS y validate_record no se usan aquí: se reexportan para las pruebas, que los
+# leen de este módulo (por eso llevan noqa: F401).
+from brasaland_shared.incidents.analysis import (
+    EXPORT_COLUMNS,  # noqa: F401
     SCORE_LABELS,
     analyze,
     build_export_rows,
@@ -27,12 +28,12 @@ from brasaland_shared.incidents.analysis import (  # noqa: E402
     percentage,
     rounded_average,
 )
-from brasaland_shared.incidents.validation import (  # noqa: E402
-    FIELDS,
+from brasaland_shared.incidents.validation import (
+    FIELDS,  # noqa: F401
     MAX_SCORE,
     RULES,
     load_records,
-    validate_record,
+    validate_record,  # noqa: F401
 )
 
 RAW_DIR = REPO_ROOT / "data" / "raw"

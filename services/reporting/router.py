@@ -15,6 +15,10 @@ pipeline se repite aquí. Se monta en la API (`app.main`) y usa sus convenciones
 from datetime import date
 from uuid import UUID
 
+from fastapi import APIRouter, Body, Depends, Query, Response, status
+from sqlalchemy.exc import DBAPIError
+from sqlmodel import Session
+
 from app.core.cache import TTLCache
 from app.core.database import get_db, get_engine
 from app.core.errors import ApiError
@@ -27,9 +31,6 @@ from brasaland_reporting.schemas import (
     PipelineRunRequest,
     WeeklyLocationPerformance,
 )
-from fastapi import APIRouter, Body, Depends, Query, Response, status
-from sqlalchemy.exc import DBAPIError
-from sqlmodel import Session
 
 logger = console_logger("api.reporting")
 router = APIRouter(prefix="/reporting", tags=["reporting"])

@@ -1,6 +1,7 @@
 """Configuración de la instancia de Celery (decisión T10 del plan) y lectura de REDIS_URL."""
 
 import pytest
+
 from brasaland_tasks import celery_app
 from brasaland_tasks.celery_app import MissingRedisUrl, create_app, redis_url
 

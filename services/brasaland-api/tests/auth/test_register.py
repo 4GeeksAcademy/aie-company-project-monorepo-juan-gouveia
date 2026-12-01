@@ -50,7 +50,7 @@ def test_reg_l1_without_profile_data_creates_empty_profile(auth_store):
 
 @pytest.mark.parametrize("password", ["a" * 8, "á" * 36], ids=["8-caracteres", "72-bytes"])
 def test_reg_l2_password_at_the_limits_is_accepted(password, auth_store):
-    created = register(auth_store, password=password)
+    register(auth_store, password=password)
 
     assert user_service.authenticate_user(auth_store, "ana@brasaland.com", password) is not None
 

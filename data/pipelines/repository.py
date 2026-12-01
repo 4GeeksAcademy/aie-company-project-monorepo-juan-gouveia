@@ -19,10 +19,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pandas as pd
-from brasaland_process.weekly_location_performance import (
-    OUTPUT_COLUMNS,
-    SOURCE_EVENT_TYPES,
-)
 from sqlalchemy import (
     JSON,
     CheckConstraint,
@@ -49,6 +45,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
+
+from brasaland_process.weekly_location_performance import (
+    OUTPUT_COLUMNS,
+    SOURCE_EVENT_TYPES,
+)
 
 PIPELINE = "weekly_location_performance"
 ACTIVE_STATUSES = ("pending", "running")

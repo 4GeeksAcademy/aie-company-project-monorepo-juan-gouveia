@@ -12,16 +12,17 @@ import json
 import logging
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.pool import StaticPool
+
 from brasaland_tasks import tasks
 from brasaland_tasks.celery_app import VISIBILITY_TIMEOUT_SECONDS, app
 from brasaland_tasks.dead_letters import build_entry
 from brasaland_tasks.errors import InjectedTransientFault, is_transient
 from brasaland_tasks.faults import InvalidFaultInjection, parse_fault_injection
 from brasaland_tasks.logs import LOGGER_NAME
-from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import create_engine, event, text
-from sqlalchemy.exc import OperationalError, ProgrammingError
-from sqlalchemy.pool import StaticPool
 
 PERIOD = {"start": "2026-11-18T00:00:00+00:00", "end": "2026-11-25T00:00:00+00:00", "requested_by": "user-42"}
 REPORT = {"period": {"from": "2026-11-18T00:00:00Z", "to": "2026-11-25T00:00:00Z"}, "metrics": {}}

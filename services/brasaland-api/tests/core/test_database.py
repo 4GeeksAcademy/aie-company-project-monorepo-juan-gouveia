@@ -62,9 +62,8 @@ def test_api_does_not_start_without_database_url(monkeypatch):
     monkeypatch.delitem(app.dependency_overrides, get_engine)
     get_engine.cache_clear()
     try:
-        with pytest.raises(ConfigError, match="DATABASE_URL"):
-            with TestClient(app):
-                pass
+        with pytest.raises(ConfigError, match="DATABASE_URL"), TestClient(app):
+            pass
     finally:
         get_engine.cache_clear()
 

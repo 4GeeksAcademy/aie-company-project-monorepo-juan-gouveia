@@ -17,6 +17,8 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from sqlalchemy import Engine
+
 from brasaland_pipelines import repository
 from brasaland_pipelines.runs import (
     DEFAULT_STALE_RUN_MINUTES,
@@ -26,7 +28,6 @@ from brasaland_pipelines.runs import (
     InvalidWeekRange,
     compute_weeks,
 )
-from sqlalchemy import Engine
 
 PREFECT_API_URL_ENV = "PREFECT_API_URL"
 PREFECT_TIMEOUT_SECONDS = 10

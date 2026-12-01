@@ -11,17 +11,16 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import seed_incidents as seed_script  # noqa: E402
-from seed_incidents import BRANCH_MAP, CATEGORY_MAP, STATUS_MAP, TransformError, seed, transform  # noqa: E402
-
-from app.core.storage import BRASALAND_DB_PATH_ENV  # noqa: E402
-from app.domains.incidents.incident_repository import IncidentRepository  # noqa: E402
-from brasaland_shared.incidents.validation import FIELDS, load_records  # noqa: E402
+import seed_incidents as seed_script
+from app.core.storage import BRASALAND_DB_PATH_ENV
+from app.domains.incidents.incident_repository import IncidentRepository
+from brasaland_shared.incidents.validation import FIELDS, load_records
+from seed_incidents import BRANCH_MAP, CATEGORY_MAP, STATUS_MAP, TransformError, seed, transform
 
 CSV_PATH = Path(__file__).resolve().parents[1] / "data" / "raw" / "incidents-brasaland.csv"
 
@@ -114,7 +113,7 @@ class TransformTest(unittest.TestCase):
         self.assertEqual(incident.category.value, "customer_complaint")
         self.assertEqual(incident.branch.value, "bogota_usaquen")
         self.assertEqual(incident.origin.value, "customer")
-        self.assertEqual(prepared.created_at, datetime(2024, 1, 14, tzinfo=timezone.utc))
+        self.assertEqual(prepared.created_at, datetime(2024, 1, 14, tzinfo=UTC))
 
     def test_title_is_the_first_120_characters_trimmed(self):
         description = "Cámara frigorífica " + "x" * 100 + "   " + "y" * 50
@@ -175,7 +174,7 @@ class SeedTest(TempRepositoryTest):
     def test_dates_are_midnight_utc_and_updated_at_matches(self):
         seed([row()], self.repository)
         incident = self.repository.get(1)
-        self.assertEqual(incident.created_at, datetime(2024, 1, 14, tzinfo=timezone.utc))
+        self.assertEqual(incident.created_at, datetime(2024, 1, 14, tzinfo=UTC))
         self.assertEqual(incident.updated_at, incident.created_at)
 
     def test_row_that_cannot_be_transformed_is_reported(self):

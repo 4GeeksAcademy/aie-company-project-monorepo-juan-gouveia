@@ -32,10 +32,11 @@ def queue_unavailable() -> ApiError:
 @lru_cache(maxsize=1)
 def _default_queue() -> TaskQueue:
     # Importación diferida: crea la aplicación de Celery (y exige REDIS_URL) solo cuando hace falta.
+    from redis import Redis
+
     from brasaland_tasks.celery_app import app as celery_app
     from brasaland_tasks.celery_app import redis_url
     from brasaland_tasks.names import RESULT_EXPIRES_SECONDS
-    from redis import Redis
 
     redis = Redis.from_url(
         redis_url(), socket_connect_timeout=REDIS_TIMEOUT_SECONDS, socket_timeout=REDIS_TIMEOUT_SECONDS

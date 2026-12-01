@@ -10,8 +10,9 @@ from uuid import uuid4
 import httpx
 import pandas as pd
 import pytest
-from brasaland_pipelines import repository, trigger
 from sqlalchemy import insert
+
+from brasaland_pipelines import repository, trigger
 
 TODAY = date(2026, 11, 25)
 WEEK = date(2026, 11, 16)

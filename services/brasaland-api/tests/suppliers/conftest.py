@@ -4,7 +4,7 @@ Las pruebas llaman a las funciones de `suppliers/router.py` con el repositorio T
 crea `tests/conftest.py` (`supplier_repository`, vacío en cada prueba), sin HTTP.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -33,7 +33,7 @@ class FrozenClock:
     """Reloj del repositorio de proveedores (`utc_now`), que solo avanza con `advance`."""
 
     def __init__(self):
-        self.now = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 
     def __call__(self) -> datetime:
         return self.now

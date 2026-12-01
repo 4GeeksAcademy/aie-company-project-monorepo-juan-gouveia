@@ -68,6 +68,7 @@ Este repositorio contiene el proyecto de **Brasaland**. `CONTEXT.md` (y su versi
 
 - Las instrucciones para agentes de código están en el [`AGENTS.md`](./AGENTS.md) raíz, con reglas y skills de desarrollo en `.agents/`.
 - Toda la plataforma se ejecuta en Docker con un solo comando (ver [Ejecutar con Docker](#ejecutar-con-docker)). Cada proyecto también se puede instalar y ejecutar desde su carpeta, siguiendo su README. No hay runner de workspace.
+- El código Python de todos los proyectos se revisa con [Ruff](https://docs.astral.sh/ruff/) desde la raíz, sin instalar nada: `uvx ruff@0.17.6 check .` (`--fix` aplica las correcciones automáticas). La configuración y la versión fijada están en [`ruff.toml`](./ruff.toml).
 
 ---
 
@@ -144,6 +145,7 @@ Lee el `README.md` enlazado dentro de cada carpeta antes de empezar a programar 
 | [`CONTEXT.md`](./CONTEXT.md) | Fuente única de verdad de tu empresa (Brasaland, TrackFlow o Nexova) | **Primer paso:** copia aquí el briefing de tu empresa para que apps, agentes y prompts usen el mismo dominio |
 | `docker-compose.yml`         | Orquestación local de todo el stack                                  | Mantener en la raíz del repo — conecta `services/`, bases de datos y otros contenedores desde un solo lugar  |
 | `README.md` / `README.es.md` | Esta guía                                                            | Orientación — estás aquí                                                                                     |
+| [`ruff.toml`](./ruff.toml)   | Linter del código Python (Ruff 0.17.6)                               | Ejecutar `uvx ruff@0.17.6 check .` antes de cada commit con cambios en Python                               |
 
 ### `uis/` — interfaces de usuario
 

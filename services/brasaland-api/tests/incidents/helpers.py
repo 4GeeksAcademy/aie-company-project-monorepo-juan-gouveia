@@ -1,9 +1,9 @@
 """Utilidades de la batería unitaria del gestor de incidencias (no son fixtures)."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Instante fijo para las incidencias creadas en el repositorio con `now`.
-T0 = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
 
 
 def incident_data(**changes) -> dict:

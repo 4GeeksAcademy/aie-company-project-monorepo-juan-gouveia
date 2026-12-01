@@ -29,9 +29,6 @@ El backoffice lo pide por una ruta propia de su intermediario, no desde el naveg
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-# Nombre registrado de la tarea en el worker: se encola por nombre, sin importar su código.
-# `brasaland_tasks.names` no crea la aplicación de Celery al importarse (no exige REDIS_URL).
-from brasaland_tasks.names import TELEMETRY_REPORT_TASK
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.routing import APIRoute
 from sqlmodel import Session
@@ -47,6 +44,10 @@ from app.domains.telemetry.report import MAX_WINDOW, ReportRequest, parse_instan
 from app.domains.telemetry.schemas import MAX_BATCH_EVENTS, TelemetryBatch, TelemetryReceipt, TelemetryReportRequest
 from app.domains.telemetry.service import ParsedBatch, TelemetryStorageError, parse_batch, store_events
 from app.domains.users.models import User
+
+# Nombre registrado de la tarea en el worker: se encola por nombre, sin importar su código.
+# `brasaland_tasks.names` no crea la aplicación de Celery al importarse (no exige REDIS_URL).
+from brasaland_tasks.names import TELEMETRY_REPORT_TASK
 
 # Un lote de 100 eventos ocupa unos 100 KB; sendBeacon admite 64 KB. Más que esto no es un lote legítimo.
 MAX_BODY_BYTES = 256 * 1024

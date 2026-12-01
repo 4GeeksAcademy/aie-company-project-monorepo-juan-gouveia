@@ -15,7 +15,7 @@ Tablas:
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 
@@ -41,7 +41,7 @@ SEED_LOG_TABLE = "incident_seed_log"
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class IncidentRepository:

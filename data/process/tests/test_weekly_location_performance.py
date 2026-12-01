@@ -10,6 +10,7 @@ from itertools import count
 
 import pandas as pd
 import pytest
+
 from brasaland_process.weekly_location_performance import (
     FACT_COLUMNS,
     OUTPUT_COLUMNS,

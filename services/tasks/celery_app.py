@@ -28,6 +28,9 @@ from __future__ import annotations
 
 import os
 
+from celery import Celery
+from kombu import Exchange, Queue
+
 # Colas, nombres de las tareas y duración de los resultados: en `names.py`, que se importa sin REDIS_URL.
 from brasaland_tasks.names import (  # noqa: F401  (reexportados: tasks.py y las pruebas los usan desde aquí)
     DEAD_LETTER_QUEUE,
@@ -37,8 +40,6 @@ from brasaland_tasks.names import (  # noqa: F401  (reexportados: tasks.py y las
     TASKS_MODULE,
     TELEMETRY_REPORT_TASK,
 )
-from celery import Celery
-from kombu import Exchange, Queue
 
 APP_NAME = "brasaland"
 

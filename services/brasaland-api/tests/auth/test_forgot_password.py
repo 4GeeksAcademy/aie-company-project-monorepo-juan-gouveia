@@ -3,7 +3,7 @@
 La ruta responde siempre lo mismo; lo que se comprueba es si crea el enlace y programa el correo.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import BackgroundTasks
@@ -16,7 +16,7 @@ from tests.auth.helpers import token_from_email
 
 pytestmark = pytest.mark.anyio
 
-EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
+EPOCH = datetime(2000, 1, 1, tzinfo=UTC)
 
 
 def resets_of(store, user) -> int:

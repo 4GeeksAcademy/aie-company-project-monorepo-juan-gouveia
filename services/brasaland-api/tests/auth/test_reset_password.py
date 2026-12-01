@@ -112,7 +112,7 @@ def test_rst_x1_link_expired_in_store_fails_without_changing_password(auth_store
 async def test_rst_x1_link_with_expired_jwt_fails_without_changing_password(
     auth_store, auth_settings, active_user, clock
 ):
-    link, token = request_reset(auth_store, active_user, auth_settings, clock.now)
+    _link, token = request_reset(auth_store, active_user, auth_settings, clock.now)
     clock.advance(minutes=auth_settings.password_reset_expire_minutes, seconds=1)
 
     with raises_api_error(400, "reset_token_expired"):

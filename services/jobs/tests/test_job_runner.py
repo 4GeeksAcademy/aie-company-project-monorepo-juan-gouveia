@@ -8,11 +8,12 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from sqlalchemy import insert, select, update
+from sqlalchemy.exc import IntegrityError
+
 from brasaland_jobs import job_runner
 from brasaland_jobs.job_runner import JobOutcome, LockHeld
 from brasaland_jobs.logs import LOGGER_NAME, configure_logging, formatter
-from sqlalchemy import insert, select, update
-from sqlalchemy.exc import IntegrityError
 
 JOB = "nightly_export"
 DAY = date(2026, 11, 24)

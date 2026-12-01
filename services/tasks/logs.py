@@ -23,7 +23,6 @@ import sys
 import time
 from typing import Any
 
-from brasaland_tasks.errors import describe
 from celery.signals import (
     task_failure,
     task_postrun,
@@ -31,6 +30,8 @@ from celery.signals import (
     task_retry,
     task_success,
 )
+
+from brasaland_tasks.errors import describe
 
 LOGGER_NAME = "brasaland.tasks"
 FORMAT = "%(asctime)s | %(levelname)s | %(task_name)s | %(state)s | %(refs)s | %(message)s"

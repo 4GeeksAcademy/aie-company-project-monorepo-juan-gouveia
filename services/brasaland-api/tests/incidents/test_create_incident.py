@@ -3,8 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from app.domains.incidents.models import MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, IncidentCreate, IncidentStatus
 from app.domains.incidents.manager_router import create_incident, get_incident
+from app.domains.incidents.models import MAX_DESCRIPTION_LENGTH, MAX_TITLE_LENGTH, IncidentCreate, IncidentStatus
 from tests.incidents.helpers import incident_data
 
 

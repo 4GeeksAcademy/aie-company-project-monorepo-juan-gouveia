@@ -1,8 +1,8 @@
 """`POST /inventory/products`, `GET /inventory/products` y `GET /inventory/products/{id}`."""
 
 from app.domains.inventory.router import get_product
-from app.domains.inventory.service import list_ingredients
 from app.domains.inventory.schemas import Country, IngredientRead
+from app.domains.inventory.service import list_ingredients
 from tests.helpers import raises_api_error
 
 # --- Crear -----------------------------------------------------------------------------------

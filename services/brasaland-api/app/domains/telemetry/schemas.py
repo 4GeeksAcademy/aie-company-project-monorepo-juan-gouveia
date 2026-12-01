@@ -11,8 +11,8 @@ del lote (`TelemetryEvent.model_validate`), no como tipo del cuerpo. El contenid
 comprueba después el receptor contra el catálogo generado desde `event-schemas.json` (`catalog.py`).
 """
 
-import re
 import datetime as dt
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import UUID4, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator

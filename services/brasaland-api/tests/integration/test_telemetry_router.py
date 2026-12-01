@@ -312,8 +312,10 @@ def test_logs_one_line_per_batch_with_counts_and_types(api, caplog):
     api.post(URL, json={"events": [make_event("page_viewed"), repeated, 3]})
 
     assert telemetry_lines(caplog) == [
-        "Lote de telemetría: 3 recibidos, 2 guardados (1 repetidos), 1 rechazados | page_viewed, login_failed"
-        " | rechazos: events[2] ?: no es un objeto"
+        (
+            "Lote de telemetría: 3 recibidos, 2 guardados (1 repetidos), 1 rechazados | page_viewed, login_failed"
+            " | rechazos: events[2] ?: no es un objeto"
+        )
     ]
 
 

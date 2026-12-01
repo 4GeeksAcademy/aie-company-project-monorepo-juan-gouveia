@@ -19,10 +19,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import nightly_export as nightly  # noqa: E402
-from brasaland_jobs import job_runner  # noqa: E402
-from brasaland_jobs.logs import LOGGER_NAME  # noqa: E402
-from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, Text, create_engine, event, insert  # noqa: E402
+from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, Text, create_engine, event, insert
+
+import nightly_export as nightly
+from brasaland_jobs import job_runner
+from brasaland_jobs.logs import LOGGER_NAME
 
 TODAY = date(2026, 11, 25)
 DAY = date(2026, 11, 24)
@@ -210,9 +211,11 @@ class ExportTests(unittest.TestCase):
 
 class RunPipelineTests(unittest.TestCase):
     def test_codigo_distinto_de_cero_es_un_fallo(self):
-        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 3)) as run:
-            with self.assertRaisesRegex(nightly.PipelineFailed, "código 3"):
-                nightly.run_pipeline(["python", "pipeline.py"], 90)
+        with (
+            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 3)) as run,
+            self.assertRaisesRegex(nightly.PipelineFailed, "código 3"),
+        ):
+            nightly.run_pipeline(["python", "pipeline.py"], 90)
         self.assertEqual(run.call_args.kwargs["timeout"], 90 * 60)
         self.assertEqual(run.call_args.kwargs["cwd"], nightly.REPO_ROOT)
 

@@ -49,7 +49,7 @@ def test_val_l1_link_valid_one_second_before_expiry_and_expired_at_exact_instant
 
 
 async def test_val_l1_link_past_jwt_expiry_is_expired(auth_store, auth_settings, active_user, clock):
-    reset, token = request_reset(auth_store, active_user, auth_settings, clock.now)
+    _reset, token = request_reset(auth_store, active_user, auth_settings, clock.now)
     clock.advance(minutes=auth_settings.password_reset_expire_minutes, seconds=1)
 
     with raises_api_error(400, "reset_token_expired"):

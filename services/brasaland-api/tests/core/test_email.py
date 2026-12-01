@@ -7,10 +7,10 @@ import resend
 
 from app.core.config import get_settings
 from app.core.email import (
+    RESEND_TIMEOUT_SECONDS,
     DisabledEmailSender,
     EmailMessage,
     EmailSendError,
-    RESEND_TIMEOUT_SECONDS,
     ResendEmailSender,
     get_email_sender,
     send_safely,

@@ -7,8 +7,9 @@ SQLite, incluido el índice único parcial de `processing`, así que el lock se 
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from brasaland_jobs import job_runner
 from sqlalchemy import create_engine, event
+
+from brasaland_jobs import job_runner
 
 
 @pytest.fixture
