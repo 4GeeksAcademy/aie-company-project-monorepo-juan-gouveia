@@ -46,6 +46,4 @@ These must be resolved before publishing:
 - **No programme terms:** the form requires accepting terms whose text does not exist yet.
 - **Placeholder data:** addresses, phone numbers, and map links in `lib/locations.ts` are examples. The footer social links are placeholders too.
 - **Unconfirmed rule:** `CONTEXT.md` does not define the points rules shown on the landing page (1 point per $10,000 COP or $2 USD). They are an assumption pending confirmation from Marketing.
-- **Broken "Menú" link:** it points to `#menu`, and that section does not exist.
-- **Missing favicon:** `favicon.ico` returns 404.
-- **Phone error message:** it asks for 10 digits, but the validation accepts 8 to 15.
+- **No menu section:** the header does not link to a menu because the page has no such section yet. It will come back when the menu is served from the API.
