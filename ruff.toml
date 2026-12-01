@@ -1,0 +1,52 @@
+# Configuración de Ruff para todo el código Python del monorepo.
+# Se ejecuta desde la raíz, sin instalar nada: `uvx ruff@0.17.6 check .`
+# Un solo archivo para los ocho proyectos Python, que tienen entornos separados.
+
+required-version = "==0.17.6"
+
+# Todos los pyproject.toml declaran requires-python = ">=3.11".
+target-version = "py311"
+
+# En este repositorio no se usa `ruff format` y la regla de largo de línea (E501) no está
+# activa: el ancho solo decide cuándo Ruff parte un import largo al ordenarlo. Con 120 casi
+# ningún import existente cambia de forma (con más, el resultado es el mismo).
+line-length = 120
+
+# Carpetas con módulos sueltos que se importan entre sí (scripts y sus pruebas).
+src = [".", "scripts", "scripts/incident-report"]
+
+[lint]
+# Se usan las reglas por defecto de Ruff 0.17.6, sin añadir ni quitar ninguna.
+
+[lint.isort]
+# Cada proyecto se instala con un nombre de paquete distinto del de su carpeta
+# (package-dir en su pyproject.toml), así que Ruff no puede deducirlos.
+known-first-party = [
+    "app",                  # services/brasaland-api
+    "brasaland_jobs",       # services/jobs
+    "brasaland_pipelines",  # data/pipelines
+    "brasaland_process",    # data/process
+    "brasaland_reporting",  # services/reporting
+    "brasaland_shared",     # packages/shared
+    "brasaland_tasks",      # services/tasks
+    "brasaland_telemetry",  # services/telemetry
+]
+
+[lint.flake8-bugbear]
+# Las dependencias de FastAPI se declaran como valor por defecto del parámetro: es el patrón
+# del framework, no el error que B008 busca (un valor mutable compartido entre llamadas).
+extend-immutable-calls = [
+    "fastapi.Body",
+    "fastapi.Depends",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Header",
+    "fastapi.Path",
+    "fastapi.Query",
+    "fastapi.Security",
+]
+
+[lint.per-file-ignores]
+# _JobLog.info(status, mensaje) es un registrador propio con su propia firma, no `logging`:
+# PLE1205 lo toma por una cadena de formato con argumentos de más.
+"services/jobs/job_runner.py" = ["PLE1205"]
