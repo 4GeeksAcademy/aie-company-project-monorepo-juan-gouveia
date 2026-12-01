@@ -3,7 +3,6 @@ import BrandLogo from "@/components/BrandLogo";
 const NAV_LINKS = [
   { href: "#", label: "Inicio" },
   { href: "#ubicaciones", label: "Ubicaciones" },
-  { href: "#menu", label: "Menú" },
   { href: "#brasapoints", label: "Brasa Points" },
   { href: "#contacto", label: "Contacto" },
 ];

@@ -85,7 +85,7 @@ export function validateField(
     case "phone": {
       const phone = values.phone.trim();
       if (!phone) return "El teléfono es obligatorio.";
-      return isValidPhoneIntl(phone) ? "" : "Usa formato internacional: +[código país][10 dígitos].";
+      return isValidPhoneIntl(phone) ? "" : "Usa formato internacional: + seguido de 8 a 15 dígitos, empezando por el código del país (por ejemplo, +573001234567).";
     }
     case "howFound":
       return values.howFound ? "" : "Selecciona una opción.";

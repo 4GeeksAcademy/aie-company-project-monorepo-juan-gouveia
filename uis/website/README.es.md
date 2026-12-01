@@ -46,6 +46,4 @@ Deben resolverse antes de publicar:
 - **Sin términos del programa:** el formulario exige aceptar unos términos cuyo texto aún no existe.
 - **Datos de ejemplo:** las direcciones, los teléfonos y los enlaces de mapas de `lib/locations.ts` son ejemplos. Los enlaces a redes del pie también.
 - **Regla sin confirmar:** `CONTEXT.md` no define las reglas de puntos que muestra la landing (1 punto por cada $10.000 COP o $2 USD). Son un supuesto pendiente de confirmar con Marketing.
-- **Enlace "Menú" roto:** apunta a `#menu`, y esa sección no existe.
-- **Falta el favicon:** `favicon.ico` da 404.
-- **Mensaje de error del teléfono:** pide 10 dígitos, pero la validación acepta de 8 a 15.
+- **Sin sección de menú:** la cabecera no enlaza a un menú porque la página aún no tiene esa sección. Volverá cuando el menú se sirva desde la API.

@@ -46,26 +46,32 @@ def to_api_error(error: IncidentFileError) -> ApiError:
     return ApiError(422, "invalid_file", "No se pudo leer el archivo.")
 
 
-async def read_csv_upload(file: UploadFile | None) -> bytes:
-    """Comprueba que se haya enviado un CSV de tamaño razonable y devuelve su contenido."""
+def read_csv_upload(file: UploadFile | None) -> bytes:
+    """Comprueba que se haya enviado un CSV de tamaño razonable y devuelve su contenido.
+
+    Lee el archivo subyacente de forma síncrona: se llama desde una ruta `def`, que FastAPI ejecuta en
+    su pool de hilos, así que la lectura no bloquea el event loop.
+    """
     if file is None:
         raise ApiError(400, "missing_file", "No se recibió ningún archivo. Envíalo en el campo «file».")
     # Se comprueba la extensión y no el Content-Type: Windows envía los CSV como application/vnd.ms-excel.
     if not (file.filename or "").lower().endswith(".csv"):
         raise ApiError(415, "unsupported_file_type", "El archivo debe tener extensión .csv.")
-    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise ApiError(413, "file_too_large", "El archivo supera el tamaño máximo de 5 MB.")
     return data
 
 
+# `def` y no `async def`: leer, validar y resumir el CSV y guardarlo en TinyDB es trabajo síncrono.
+# FastAPI ejecuta las rutas `def` en su pool de hilos; con `async def` bloquearían el event loop.
 @router.post("/analyze", response_model=AnalysisResponse)
-async def analyze_incidents(
+def analyze_incidents(
     file: UploadFile | None = File(None, description="CSV de incidentes en UTF-8"),
     repository: LastAnalysisRepository = Depends(get_repository),
 ) -> AnalysisResponse:
     """Valida y resume el CSV de incidentes, y lo guarda como el último análisis."""
-    data = await read_csv_upload(file)
+    data = read_csv_upload(file)
     try:
         records = service.parse_upload(data)
     except IncidentFileError as error:
