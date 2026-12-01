@@ -1,9 +1,12 @@
 """Pruebas de los endpoints de incidentes."""
 
 import csv
+import inspect
 import io
 
 import pytest
+
+from app.domains.incidents.router import analyze_incidents, read_csv_upload
 
 ANALYZE_URL = "/api/v1/incidents/analyze"
 EXPORT_URL = "/api/v1/incidents/results/export"
@@ -170,3 +173,9 @@ def test_failed_analysis_keeps_previous_result(client, sample_upload):
     client.post(ANALYZE_URL, files=sample_upload)
     client.post(ANALYZE_URL, files={"file": ("vacio.csv", b"", "text/csv")})
     assert client.get(EXPORT_URL).status_code == 200
+
+
+def test_analyze_route_runs_in_the_threadpool():
+    # El análisis es trabajo síncrono (CSV y TinyDB): como `async def` bloquearía el event loop de la API.
+    assert not inspect.iscoroutinefunction(analyze_incidents)
+    assert not inspect.iscoroutinefunction(read_csv_upload)
