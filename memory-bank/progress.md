@@ -247,8 +247,9 @@ El procesador de reportes de incidentes (`scripts/incident-report/`) está compl
 | #29 Cola de tareas asíncronas (#DEV-55) | `feature/async-tasks` → `main` | ✅ Fusionado (2026-11-30) |
 | #30 Actualización de seguridad de Next.js | `feature/next-security-update` → `main` | ✅ Fusionado (2026-11-30) |
 | #31 Correcciones pequeñas | `feature/small-fixes` → `main` | ✅ Fusionado (2026-12-01) |
+| #32 Linter de Python: Ruff | `feature/ruff` → `main` | ✅ Fusionado (2026-12-01) |
 
-- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge de la cadena es `9ba8a31`; después se abrieron y fusionaron desde `main` el #30 (merge `a187aca`, 2026-11-30) y el #31 (merge `6f2289f`, 2026-12-01).
+- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge de la cadena es `9ba8a31`; después se abrieron y fusionaron desde `main` el #30 (merge `a187aca`, 2026-11-30) el #31 (merge `6f2289f`, 2026-12-01) y el #32 (merge `6703401`, 2026-12-01).
 - **Ramas (2026-11-30):** todas las ramas fusionadas están borradas en local y en GitHub; solo queda `main`, más la rama de la tarea en curso.
 
 ### 1. Contexto y Configuración Inicial
@@ -391,7 +392,13 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
 
 ### Inmediatos (Sprint Actual)
 
-0. **Linter de Python: Ruff (rama `feature/ruff`)** — Completada (2026-12-01), desde `main` (`6f2289f`); un commit por fase, hechos por el desarrollador. Decisión del desarrollador: Ruff 0.17.6 fijado (`required-version`) con sus reglas por defecto, en un `ruff.toml` en la raíz, sin `ruff format`. Con las reglas por defecto de 0.17.6 el repositorio daba 257 avisos (con las de 0.14.5, 4).
+0. **Paginación de `GET /incidents` y `GET /inventory/orders` (rama `feature/pagination`)** — En curso (2026-12-01), desde `main` (`6703401`). Con los datos de volumen `VOL-`, `GET /incidents` devuelve 3,4 MB y `GET /inventory/orders` unas 21 000 órdenes; el backoffice las descarga enteras y las pinta de 50 en 50, y la telemetría del inventario descarga el historial completo tras cada entrada y cada merma. Plan en `docs/_private/plan-paginacion.md`; decisiones aprobadas:
+   - **P1 (contrato compatible):** `limit` y `offset` opcionales y el total en `X-Total-Count`; sin `limit`, los dos endpoints devuelven todo, como hoy y como pide el briefing del Hito 5. El cuerpo no cambia de forma.
+   - **P2 (filtros del historial en la API):** `type` y `q` (nombre o SKU) en `GET /inventory/orders`, con la página calculada sobre entradas y salidas juntas por fecha; caché por combinación de parámetros.
+   - **P3 (telemetría por producto):** filtro `ingredient_id`; la variación de precio y el coste de la merma piden solo las entradas del producto.
+   - **Fases:** 0 plan y estado; 1 API de incidencias; 2 API de órdenes; 3 gestor de incidencias; 4 historial y telemetría; 5 verificación con `VOL-`, documentación y, después, retirar los datos `VOL-`.
+
+0. **Linter de Python: Ruff (rama `feature/ruff`)** — Completada (2026-12-01), desde `main` (`6f2289f`); PR #32 fusionado en `main` el mismo día (`6703401`). Un commit por fase, hechos por el desarrollador. Decisión del desarrollador: Ruff 0.17.6 fijado (`required-version`) con sus reglas por defecto, en un `ruff.toml` en la raíz, sin `ruff format`. Con las reglas por defecto de 0.17.6 el repositorio daba 257 avisos (con las de 0.14.5, 4).
    - **Fase 1 (configuración):** `ruff.toml` con `target-version = "py311"` (el `requires-python` de los ocho proyectos), `line-length = 120` (sin E501: solo decide cómo se parten los imports al ordenarlos), los nombres de paquete de cada proyecto como `known-first-party` (se instalan con un nombre distinto del de su carpeta), los `Depends`/`Query`/`File`/`Body`… de FastAPI como llamadas permitidas en B008, y PLE1205 desactivada solo en `services/jobs/job_runner.py` (falso positivo: `_JobLog.info(status, mensaje)` no es `logging`). Con ella quedan 157 avisos, 151 corregibles con `--fix`.
    - **Fase 2 (`4eec0a5`, correcciones automáticas):** `ruff check --fix --unfixable F401` en 61 archivos: imports ordenados, `timezone.utc` → `UTC` (y los `timezone` que quedaron sin uso), `# noqa` que ya no silenciaban ninguna regla activa (las explicaciones de dos se conservan como comentario), dos `with` anidados, una anotación sin comillas y un `Decimal`. `tests` pasa a `known-first-party`. Sin `--unfixable F401`, Ruff borraba los reexports intencionados de `scripts/incident-report/analyze.py`.
    - **Fase 3 (`c1e69de`, correcciones manuales):** `# noqa: F401` en los tres reexports de `analyze.py`, un `with` con paréntesis en `test_nightly_export.py`, variables sin usar en cuatro pruebas de la API y una cadena partida entre paréntesis. `uvx ruff check .`: sin avisos.
