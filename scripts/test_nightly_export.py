@@ -19,10 +19,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import nightly_export as nightly  # noqa: E402
-from brasaland_jobs import job_runner  # noqa: E402
-from brasaland_jobs.logs import LOGGER_NAME  # noqa: E402
-from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, Text, create_engine, event, insert  # noqa: E402
+from sqlalchemy import JSON, Column, DateTime, MetaData, Numeric, Table, Text, create_engine, event, insert
+
+import nightly_export as nightly
+from brasaland_jobs import job_runner
+from brasaland_jobs.logs import LOGGER_NAME
 
 TODAY = date(2026, 11, 25)
 DAY = date(2026, 11, 24)

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from jose import jwt
@@ -6,9 +6,9 @@ from jose import jwt
 from app.core.config import get_settings
 from app.core.security import (
     ALGORITHM,
+    PASSWORD_RESET_PURPOSE,
     InvalidTokenError,
     TokenExpiredError,
-    PASSWORD_RESET_PURPOSE,
     create_access_token,
     create_password_reset_token,
     decode_access_token,
@@ -58,7 +58,7 @@ def test_token_round_trip_returns_user_id():
 
 
 def test_token_contains_only_expected_claims_and_configured_expiration():
-    now = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 4, 12, 0, tzinfo=UTC)
     token = create_access_token(USER_ID, now=now)
     claims = jwt.get_unverified_claims(token)
     assert set(claims) == {"sub", "iat", "exp"}
@@ -126,7 +126,7 @@ def test_token_missing_claims_is_rejected(auth_settings, claims):
 
 
 def reset_token(expires_in: timedelta = timedelta(minutes=30)) -> str:
-    return create_password_reset_token(USER_ID, "jti-1", expires_at=datetime.now(timezone.utc) + expires_in)
+    return create_password_reset_token(USER_ID, "jti-1", expires_at=datetime.now(UTC) + expires_in)
 
 
 def test_reset_token_round_trip():
@@ -162,7 +162,7 @@ def test_reset_token_without_jti_is_rejected(auth_settings):
 
 
 def test_access_token_claims_include_issue_time():
-    now = datetime(2026, 11, 6, 10, 0, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 6, 10, 0, 0, tzinfo=UTC)
     token = create_access_token(USER_ID, now=now, expires_delta=timedelta(days=36500))
     claims = decode_access_token_claims(token)
     assert (claims.subject, claims.issued_at) == (USER_ID, int(now.timestamp()))

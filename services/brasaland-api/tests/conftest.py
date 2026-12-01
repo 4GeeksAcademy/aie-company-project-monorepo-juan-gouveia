@@ -1,8 +1,6 @@
 from pathlib import Path
 
 import pytest
-from brasaland_pipelines.repository import metadata as reporting_metadata
-from brasaland_reporting.router import weekly_cache
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import create_engine
@@ -11,8 +9,6 @@ from app.core.config import get_settings
 from app.core.database import get_engine, init_db
 from app.core.email import EmailMessage, get_email_sender
 from app.core.security import create_access_token
-from app.domains.users import service as user_service
-from app.domains.users.models import Role, UserCreate
 from app.domains.incidents.dependencies import get_incident_repository, get_repository
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.repository import LastAnalysisRepository
@@ -22,9 +18,13 @@ from app.domains.suppliers.dependencies import get_repository as get_supplier_re
 from app.domains.suppliers.repository import SupplierRepository
 from app.domains.tasks.dependencies import get_task_queue
 from app.domains.tasks.queue import TaskQueue
+from app.domains.users import service as user_service
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
+from app.domains.users.models import Role, UserCreate
 from app.main import app
+from brasaland_pipelines.repository import metadata as reporting_metadata
+from brasaland_reporting.router import weekly_cache
 from tests.locations.helpers import seed_locations
 from tests.tasks.fakes import FakeCelery, FakeRedis
 

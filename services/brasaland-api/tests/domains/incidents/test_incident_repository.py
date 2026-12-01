@@ -1,6 +1,6 @@
 """Repositorio TinyDB del gestor de incidencias."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -11,7 +11,7 @@ from app.domains.incidents.models import IncidentCreate, IncidentRecord, Inciden
 from app.domains.suppliers.models import SupplierCreate
 from app.domains.suppliers.repository import SupplierRepository
 
-T0 = datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
 
 
 def new(**changes) -> IncidentCreate:
@@ -114,7 +114,7 @@ def test_summary_counts_every_breakdown(repository):
 
 
 def test_seed_insert_is_idempotent_by_source_id(repository):
-    created_at = datetime(2024, 1, 14, tzinfo=timezone.utc)
+    created_at = datetime(2024, 1, 14, tzinfo=UTC)
     incident = repository.create_from_seed("BRS-000001", record(), created_at)
     assert incident.status == IncidentStatus.RESOLVED
     assert incident.created_at == incident.updated_at == created_at

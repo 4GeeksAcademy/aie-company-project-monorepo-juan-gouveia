@@ -108,5 +108,5 @@ def send_safely(sender: EmailSender, message: EmailMessage) -> None:
     """
     try:
         sender.send(message)
-    except Exception:  # noqa: BLE001 - cualquier fallo del proveedor se registra y se descarta
+    except Exception:  # cualquier fallo del proveedor se registra y se descarta
         logger.exception("No se pudo enviar el correo «%s».", message.subject)

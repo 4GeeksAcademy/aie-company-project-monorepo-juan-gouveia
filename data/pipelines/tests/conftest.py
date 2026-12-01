@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from itertools import count
 
 import pytest
-from brasaland_pipelines import pipeline, repository
 from prefect.testing.utilities import prefect_test_harness
 from sqlalchemy import (
     JSON,
@@ -31,6 +30,8 @@ from sqlalchemy import (
     event,
     insert,
 )
+
+from brasaland_pipelines import pipeline, repository
 
 CODES = [
     "medellin_centro", "medellin_laureles", "medellin_envigado", "medellin_bello", "medellin_itagui",

@@ -37,7 +37,7 @@ class PasswordResetRepository:
         reset = Query()
         with self._lock:
             updated = self._table.update(
-                {"used_at": used_at.isoformat()}, (reset.user_id == user_id) & (reset.used_at == None)  # noqa: E711
+                {"used_at": used_at.isoformat()}, (reset.user_id == user_id) & (reset.used_at == None)
             )
         return len(updated)
 

@@ -43,15 +43,6 @@ from typing import Any
 from uuid import UUID
 
 import pandas as pd
-from brasaland_pipelines import config, repository
-from brasaland_pipelines.runs import (
-    DEPLOYMENT_NAME,
-    FLOW_NAME,
-    InvalidWeekRange,
-    compute_weeks,
-)
-from brasaland_process import weekly_location_performance as process
-from brasaland_process.weekly_location_performance import WeeklyPerformanceResult
 from prefect import flow, get_run_logger, task
 from prefect.context import TaskRunContext
 from prefect.runtime import flow_run as current_flow_run
@@ -64,6 +55,16 @@ from sqlalchemy.exc import (
     OperationalError,
 )
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+from brasaland_pipelines import config, repository
+from brasaland_pipelines.runs import (
+    DEPLOYMENT_NAME,
+    FLOW_NAME,
+    InvalidWeekRange,
+    compute_weeks,
+)
+from brasaland_process import weekly_location_performance as process
+from brasaland_process.weekly_location_performance import WeeklyPerformanceResult
 
 DATA_DIR = Path(__file__).resolve().parent.parent
 # Entrada de cada corrida, sin datos personales (decisión I4). Fuera de Git.

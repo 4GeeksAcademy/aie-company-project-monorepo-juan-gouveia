@@ -7,11 +7,12 @@ from uuid import uuid4
 
 import pandas as pd
 import pytest
-from brasaland_pipelines import pipeline, repository
-from brasaland_process import weekly_location_performance as process
 from conftest import add_event, telemetry_events
 from sqlalchemy import func, insert, select
 from sqlalchemy.exc import OperationalError, ProgrammingError
+
+from brasaland_pipelines import pipeline, repository
+from brasaland_process import weekly_location_performance as process
 
 WEEK_A = date(2026, 11, 9)
 WEEK_B = date(2026, 11, 16)

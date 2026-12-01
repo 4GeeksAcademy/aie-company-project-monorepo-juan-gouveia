@@ -332,7 +332,7 @@ def _close_failed(
     try:
         with engine.begin() as conn:
             fail_run(conn, run_id, message, now=clock())
-    except Exception as db_error:  # noqa: BLE001 — no debe tapar el error original
+    except Exception as db_error:  # no debe tapar el error original
         log.error(
             "processing",
             f"Ejecución {run_id}: no se pudo marcar failed ({error_message_of(db_error)}); "

@@ -7,8 +7,8 @@ import pytest
 
 from app.domains.telemetry.catalog import TELEMETRY_CATALOG
 from app.domains.telemetry.generate_catalog import OUTPUT_PATH, SCHEMAS_PATH, build_catalog, render_catalog
-from app.domains.telemetry.service import check_properties, parse_batch, to_row
 from app.domains.telemetry.schemas import TelemetryEvent
+from app.domains.telemetry.service import check_properties, parse_batch, to_row
 
 ENVELOPE_TAGS = {"session_id", "user_id", "request_id", "schema_version", "environment"}
 

@@ -1,14 +1,14 @@
 """Tabla `password_resets` (AUTH-03)."""
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.domains.auth.models import PasswordReset
 from app.domains.users.database import AuthStore
 
 
 def new_reset(user_id: str = "u-1") -> PasswordReset:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return PasswordReset(id=str(uuid.uuid4()), user_id=user_id, created_at=now, expires_at=now + timedelta(minutes=30))
 
 
@@ -39,7 +39,7 @@ def test_mark_all_used_only_touches_pending_links_of_the_user(tmp_path):
         mine, other_user = new_reset("u-1"), new_reset("u-2")
         store.password_resets.insert(mine)
         store.password_resets.insert(other_user)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         assert store.password_resets.mark_all_used("u-1", now) == 1
         assert store.password_resets.get(mine.id).used_at is not None
         assert store.password_resets.get(other_user.id).used_at is None

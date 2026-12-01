@@ -23,6 +23,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from celery import Task
+
 from brasaland_tasks.celery_app import (
     DEAD_LETTER_QUEUE,
     RECORD_DEAD_LETTER_TASK,
@@ -45,7 +47,6 @@ from brasaland_tasks.logs import (
     log_task,
 )
 from brasaland_tasks.report import build_report, resolve
-from celery import Task
 
 configure_logging()
 connect_signals()

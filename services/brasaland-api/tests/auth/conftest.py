@@ -9,7 +9,7 @@ De `tests/conftest.py` llegan, en todas las pruebas: `auth_settings` (`SECRET_KE
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jose.jwt
 import pytest
@@ -78,7 +78,7 @@ class Clock:
     fronteras de caducidad se prueban al segundo exacto y sin esperas.
     """
 
-    now: datetime = field(default_factory=lambda: datetime.now(timezone.utc).replace(microsecond=0))
+    now: datetime = field(default_factory=lambda: datetime.now(UTC).replace(microsecond=0))
 
     def advance(self, **delta: float) -> datetime:
         """Avanza el reloj (`advance(minutes=31)`) y devuelve el nuevo instante."""

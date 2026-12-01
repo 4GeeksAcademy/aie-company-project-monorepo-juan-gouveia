@@ -12,9 +12,10 @@ from uuid import UUID, uuid4
 
 import pandas as pd
 import pytest
+from sqlalchemy import insert, select, text
+
 from app.domains.users.models import Role
 from brasaland_pipelines import repository, trigger
-from sqlalchemy import insert, select, text
 
 WEEK = date(2026, 11, 16)
 PREVIOUS_WEEK = date(2026, 11, 9)

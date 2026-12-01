@@ -41,7 +41,7 @@ def test_tags_carry_the_properties_and_five_envelope_fields_with_nulls():
 
 @pytest.mark.parametrize(
     ("properties", "expected"),
-    [({"n": 18.5}, Decimal("18.5")), ({"n": 3}, Decimal("3")), ({"n": None}, None), ({}, None), ({"n": True}, None), ({"n": "4"}, None)],
+    [({"n": 18.5}, Decimal("18.5")), ({"n": 3}, Decimal(3)), ({"n": None}, None), ({}, None), ({"n": True}, None), ({"n": "4"}, None)],
 )
 def test_value_only_copies_numbers(properties, expected):
     assert build_value("n", properties) == expected

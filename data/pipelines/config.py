@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import os
 
-from brasaland_pipelines import runs
 from prefect.blocks.core import Block
 from prefect.blocks.system import Secret
+
+from brasaland_pipelines import runs
 
 SECRET_BLOCK = "brasaland-reporting-db"
 CONFIG_BLOCK = "weekly-location-performance-config"

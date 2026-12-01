@@ -4,10 +4,10 @@ from sqlmodel import func, select
 
 from app.domains.inventory import seed as seed_module
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
-from app.domains.inventory.service import list_ingredients, list_orders
 from app.domains.inventory.seed import find_seed_user_uuid, main, seed
-from app.domains.users.models import Role, UserUpdate
+from app.domains.inventory.service import list_ingredients, list_orders
 from app.domains.users import service as user_service
+from app.domains.users.models import Role, UserUpdate
 from tests.inventory.helpers import USER_UUID
 
 EXPECTED_STOCK = {

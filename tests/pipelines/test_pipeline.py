@@ -16,6 +16,7 @@ from itertools import count
 
 import pandas as pd
 import pytest
+
 from brasaland_pipelines.pipeline import (
     assemble_weekly_location_performance,
     compute_total_purchase_cost,

@@ -12,12 +12,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from brasaland_tasks.report import build_report
 from sqlmodel import Session
 
 from app.domains.telemetry.models import TELEMETRY_METADATA, TelemetryEventRow
 from app.domains.telemetry.report import DEFAULT_WINDOW
 from app.domains.telemetry.schemas import TelemetryReport
+from brasaland_tasks.report import build_report
 
 NOW = datetime(2026, 11, 20, 10, 30, 15, tzinfo=UTC)
 METRIC_KEYS = {"events_per_day", "error_rate_by_type", "api_latency_by_route", "auth_failure_rate"}

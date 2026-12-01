@@ -1,7 +1,7 @@
 """Repositorio TinyDB: filtros, nombres únicos, timestamp de tarifa y persistencia en disco."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -48,7 +48,7 @@ def test_filters_combine(seeded):
 
 
 def test_create_assigns_next_id_and_timestamp(seeded):
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     supplier = seeded.create(new_supplier())
     assert supplier.id == 16
     assert supplier.updated_at >= before

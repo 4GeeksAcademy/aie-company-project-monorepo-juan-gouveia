@@ -43,9 +43,8 @@ def test_reads_from_process_environment(auth_settings):
 def test_api_does_not_start_without_secret_key(monkeypatch):
     monkeypatch.delenv("SECRET_KEY")
     get_settings.cache_clear()
-    with pytest.raises(ConfigError, match="SECRET_KEY"):
-        with TestClient(app):
-            pass
+    with pytest.raises(ConfigError, match="SECRET_KEY"), TestClient(app):
+        pass
 
 
 # --- Restablecimiento de contraseña y correo (AUTH-03) --------------------------------------

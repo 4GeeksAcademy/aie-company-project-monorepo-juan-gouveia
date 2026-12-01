@@ -30,6 +30,7 @@ known-first-party = [
     "brasaland_shared",     # packages/shared
     "brasaland_tasks",      # services/tasks
     "brasaland_telemetry",  # services/telemetry
+    "tests",                # las pruebas de cada proyecto (from tests.helpers import ...)
 ]
 
 [lint.flake8-bugbear]

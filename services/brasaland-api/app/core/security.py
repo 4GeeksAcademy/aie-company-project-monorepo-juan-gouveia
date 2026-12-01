@@ -11,7 +11,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 from jose import ExpiredSignatureError, JWTError, jwt
@@ -86,7 +86,7 @@ def create_access_token(
     La validez sale de ACCESS_TOKEN_EXPIRE_MINUTES; `expires_delta` y `now` existen para las pruebas.
     """
     settings = get_settings()
-    issued_at = now or datetime.now(timezone.utc)
+    issued_at = now or datetime.now(UTC)
     lifetime = expires_delta if expires_delta is not None else timedelta(minutes=settings.access_token_expire_minutes)
     claims = {
         "sub": subject,
@@ -145,7 +145,7 @@ def create_password_reset_token(
 ) -> str:
     """Firma el token del enlace de restablecimiento. `token_id` es el `jti` guardado en la base."""
     settings = get_settings()
-    issued_at = now or datetime.now(timezone.utc)
+    issued_at = now or datetime.now(UTC)
     claims = {
         "sub": subject,
         "jti": token_id,

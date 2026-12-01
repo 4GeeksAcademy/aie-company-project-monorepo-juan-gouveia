@@ -1,6 +1,6 @@
 """Endpoints del dominio de incidentes. Solo traducen HTTP; las reglas están en service.py."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 
@@ -78,7 +78,7 @@ def analyze_incidents(
         raise to_api_error(error) from None
     summary = service.analyze(records)
 
-    result = AnalysisResponse.from_summary(summary, file.filename or "", datetime.now(timezone.utc))
+    result = AnalysisResponse.from_summary(summary, file.filename or "", datetime.now(UTC))
     export_csv = service.export_csv_text(service.build_export_rows(summary))
     repository.save(StoredAnalysis(result=result, export_csv=export_csv))
     return result

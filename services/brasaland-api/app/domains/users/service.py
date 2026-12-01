@@ -11,7 +11,7 @@ Los permisos (quién puede cambiar qué) los comprueba el router: estas funcione
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core.security import hash_password, verify_password
 from app.domains.profiles.models import Profile
@@ -34,7 +34,7 @@ def create_user(store: AuthStore, data: UserCreate, role: Role = Role.USER) -> t
         hashed_password=hash_password(data.password),
         is_active=True,
         role=role,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     with store.lock:
         if store.users.get_by_email(user.email) is not None:
@@ -73,7 +73,7 @@ def update_user(store: AuthStore, user_id: str, data: UserUpdate, now: datetime 
     if password_changed:
         changes["hashed_password"] = hash_password(changes.pop("password"))
         # En segundos enteros, como `iat`: un token emitido justo después del cambio sigue valiendo.
-        now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
+        now = (now or datetime.now(UTC)).replace(microsecond=0)
         changes["password_changed_at"] = now.isoformat()
     with store.lock:
         if "email" in changes:

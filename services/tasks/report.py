@@ -13,13 +13,14 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy.engine import Connection
+
 from brasaland_telemetry.analysis import (
     api_latency_by_route,
     auth_failure_rate,
     error_rate_by_type,
     events_per_day,
 )
-from sqlalchemy.engine import Connection
 
 
 class InvalidReportPeriod(ValueError):

@@ -18,7 +18,7 @@ Qué hace con cada fila del CSV:
 import json
 import sys
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -27,12 +27,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "shared"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "brasaland-api"))
 
-from brasaland_shared.incidents.exceptions import IncidentFileError  # noqa: E402
-from brasaland_shared.incidents.validation import RULE_LABELS, load_records, validate_record  # noqa: E402
-
-from app.core.storage import get_brasaland_db_path  # noqa: E402
-from app.domains.incidents.incident_repository import IncidentRepository  # noqa: E402
-from app.domains.incidents.models import (  # noqa: E402
+from app.core.storage import get_brasaland_db_path
+from app.domains.incidents.incident_repository import IncidentRepository
+from app.domains.incidents.models import (
     MAX_TITLE_LENGTH,
     Branch,
     IncidentCategory,
@@ -40,6 +37,8 @@ from app.domains.incidents.models import (  # noqa: E402
     IncidentRecord,
     IncidentStatus,
 )
+from brasaland_shared.incidents.exceptions import IncidentFileError
+from brasaland_shared.incidents.validation import RULE_LABELS, load_records, validate_record
 
 DEFAULT_CSV = REPO_ROOT / "data" / "raw" / "incidents-brasaland.csv"
 
@@ -98,7 +97,7 @@ def transform(record: dict) -> SeedRow:
     if record["category"] not in CATEGORY_MAP:
         raise TransformError(f"Categoría sin mapeo: {record['category'] or '(vacía)'}")
     try:
-        created_at = datetime.strptime(record["date"], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        created_at = datetime.strptime(record["date"], "%Y-%m-%d").replace(tzinfo=UTC)
     except ValueError:
         raise TransformError(f"Fecha no válida (se espera AAAA-MM-DD): {record['date'] or '(vacía)'}") from None
 

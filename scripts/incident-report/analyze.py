@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "shared"))
 
 # FIELDS, EXPORT_COLUMNS y validate_record no se usan aquí: se reexportan para las pruebas.
-from brasaland_shared.incidents.analysis import (  # noqa: E402
+from brasaland_shared.incidents.analysis import (
     EXPORT_COLUMNS,
     SCORE_LABELS,
     analyze,
@@ -27,7 +27,7 @@ from brasaland_shared.incidents.analysis import (  # noqa: E402
     percentage,
     rounded_average,
 )
-from brasaland_shared.incidents.validation import (  # noqa: E402
+from brasaland_shared.incidents.validation import (
     FIELDS,
     MAX_SCORE,
     RULES,

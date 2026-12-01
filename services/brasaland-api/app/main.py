@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from brasaland_reporting.router import router as reporting_router
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
@@ -29,6 +28,7 @@ from app.domains.tasks.queue import TaskQueueUnavailable
 from app.domains.tasks.router import router as tasks_router
 from app.domains.telemetry.router import router as telemetry_router
 from app.domains.users.router import router as users_router
+from brasaland_reporting.router import router as reporting_router
 
 logger = logging.getLogger("uvicorn.error")
 

@@ -2,7 +2,7 @@
 /auth/reset-password y /auth/change-password."""
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from jose import jwt
@@ -40,7 +40,7 @@ def earlier_session(user_id: str) -> dict:
     `iat` va en segundos enteros: un token del mismo segundo que el cambio sigue valiendo (así vale
     el token nuevo que devuelve change-password). Ver test_tokens_from_the_same_second_...
     """
-    issued = datetime.now(timezone.utc) - timedelta(seconds=5)
+    issued = datetime.now(UTC) - timedelta(seconds=5)
     return {"Authorization": f"Bearer {create_access_token(user_id, now=issued)}"}
 
 
@@ -106,7 +106,7 @@ def test_forgot_password_limits_requests_per_hour_without_revealing_it(api, user
 
 
 def test_old_requests_do_not_count_towards_the_limit(api, user, auth_store, email_sender):
-    two_hours_ago = datetime.now(timezone.utc) - timedelta(hours=2)
+    two_hours_ago = datetime.now(UTC) - timedelta(hours=2)
     for _ in range(passwords.MAX_RESET_REQUESTS_PER_HOUR):
         passwords.request_password_reset(auth_store, EMAIL, get_settings(), now=two_hours_ago)
     api.post(FORGOT, json={"email": EMAIL})
@@ -167,7 +167,7 @@ def test_using_one_link_invalidates_the_other_pending_links(api, user, email_sen
 
 
 def test_expired_reset_token_is_rejected(api, user, auth_store):
-    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    past = datetime.now(UTC) - timedelta(hours=2)
     request = passwords.request_password_reset(auth_store, EMAIL, get_settings(), now=past)
     response = api.post(RESET, json={"token": token_from(request.message), "new_password": NEW_PASSWORD})
     assert response.status_code == 400
@@ -178,7 +178,7 @@ def test_expired_reset_token_is_rejected(api, user, auth_store):
 def test_token_expires_after_the_configured_window(api, user, auth_store, monkeypatch):
     monkeypatch.setenv("PASSWORD_RESET_EXPIRE_MINUTES", "15")
     get_settings.cache_clear()
-    sixteen_minutes_ago = datetime.now(timezone.utc) - timedelta(minutes=16)
+    sixteen_minutes_ago = datetime.now(UTC) - timedelta(minutes=16)
     request = passwords.request_password_reset(auth_store, EMAIL, get_settings(), now=sixteen_minutes_ago)
     response = api.post(RESET, json={"token": token_from(request.message), "new_password": NEW_PASSWORD})
     assert response.status_code == 400
@@ -200,7 +200,7 @@ def test_access_token_is_not_a_reset_token(api, user):
 
 
 def test_signed_reset_token_without_a_stored_link_is_rejected(api, user):
-    expires = datetime.now(timezone.utc) + timedelta(minutes=30)
+    expires = datetime.now(UTC) + timedelta(minutes=30)
     forged = create_password_reset_token(user[0].id, "jti-que-no-existe", expires_at=expires)
     response = api.post(RESET, json={"token": forged, "new_password": NEW_PASSWORD})
     assert response.status_code == 400
@@ -264,7 +264,7 @@ def test_validate_reports_a_used_link(api, reset_token):
 
 
 def test_validate_reports_an_expired_link(api, user, auth_store):
-    past = datetime.now(timezone.utc) - timedelta(hours=2)
+    past = datetime.now(UTC) - timedelta(hours=2)
     request = passwords.request_password_reset(auth_store, EMAIL, get_settings(), now=past)
     response = api.post(VALIDATE, json={"token": token_from(request.message)})
     assert response.status_code == 400
@@ -352,7 +352,7 @@ def test_change_password_validates_the_body(api, user, body):
 
 def test_tokens_from_the_same_second_as_the_change_still_work(user):
     created, _ = user
-    changed = datetime(2026, 11, 6, 10, 0, 0, tzinfo=timezone.utc)
+    changed = datetime(2026, 11, 6, 10, 0, 0, tzinfo=UTC)
     changed_user = created.model_copy(update={"password_changed_at": changed})
     assert passwords.is_token_revoked(changed_user, int(changed.timestamp()) - 1)
     assert not passwords.is_token_revoked(changed_user, int(changed.timestamp()))

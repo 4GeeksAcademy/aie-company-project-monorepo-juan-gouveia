@@ -36,17 +36,17 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "services" / "brasaland-api"))
 
-from sqlmodel import Session, col, delete, func, select  # noqa: E402
-from tinydb import Query, TinyDB  # noqa: E402
-from tinydb.table import Document  # noqa: E402
+from sqlmodel import Session, col, delete, func, select
+from tinydb import Query, TinyDB
+from tinydb.table import Document
 
-from app.core.database import get_engine, init_db  # noqa: E402
-from app.core.storage import get_brasaland_db_path, open_db  # noqa: E402
-from app.domains.incidents.incident_repository import INCIDENTS_TABLE, SEED_LOG_TABLE  # noqa: E402
-from app.domains.incidents.models import Branch, IncidentCategory, IncidentOrigin, IncidentRecord, IncidentStatus  # noqa: E402
-from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit  # noqa: E402
-from app.domains.inventory.seed import find_seed_user_uuid  # noqa: E402
-from app.domains.users.database import AuthStore, get_auth_db_path  # noqa: E402
+from app.core.database import get_engine, init_db
+from app.core.storage import get_brasaland_db_path, open_db
+from app.domains.incidents.incident_repository import INCIDENTS_TABLE, SEED_LOG_TABLE
+from app.domains.incidents.models import Branch, IncidentCategory, IncidentOrigin, IncidentRecord, IncidentStatus
+from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
+from app.domains.inventory.seed import find_seed_user_uuid
+from app.domains.users.database import AuthStore, get_auth_db_path
 
 SKU_PREFIX = "VOL-"
 SOURCE_PREFIX = "VOL-"

@@ -12,7 +12,7 @@ En ambos casos se guarda `password_changed_at`, que invalida los tokens de acces
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.core.config import Settings
 from app.core.email import EmailMessage
@@ -58,7 +58,7 @@ class AccountGoneError(Exception):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _whole_seconds(moment: datetime) -> datetime:

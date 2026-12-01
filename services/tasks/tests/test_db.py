@@ -1,6 +1,7 @@
 """Conexión del worker: TASKS_DATABASE_URL obligatoria y driver psycopg2 explícito."""
 
 import pytest
+
 from brasaland_tasks import db
 
 

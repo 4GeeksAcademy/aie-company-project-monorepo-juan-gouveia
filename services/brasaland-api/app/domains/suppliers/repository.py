@@ -6,7 +6,7 @@ Es la única pieza que conoce TinyDB: el router y el seeder trabajan con modelos
 # Las anotaciones se evalúan en diferido: dentro de la clase, `list` es el método y no el tipo.
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 
@@ -25,7 +25,7 @@ def normalize_name(name: str) -> str:
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class SupplierRepository:
@@ -38,7 +38,7 @@ class SupplierRepository:
         self._lock = lock or RLock()
 
     @classmethod
-    def from_path(cls, path: Path) -> "SupplierRepository":
+    def from_path(cls, path: Path) -> SupplierRepository:
         return cls(open_db(path), lock_for(path))
 
     def close(self) -> None:
