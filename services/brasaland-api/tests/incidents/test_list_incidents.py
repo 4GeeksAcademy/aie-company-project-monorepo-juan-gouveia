@@ -3,14 +3,24 @@
 from datetime import timedelta
 
 import pytest
+from fastapi import Response
 
 from app.domains.incidents.manager_router import list_incidents
 from app.domains.incidents.models import Branch, IncidentCategory, IncidentOrigin, IncidentStatus
 from tests.incidents.helpers import T0
 
 
-def listing(repository, status=None, origin=None, branch=None, category=None):
-    return list_incidents(status=status, origin=origin, branch=branch, category=category, repository=repository)
+def listing(repository, status=None, origin=None, branch=None, category=None, limit=None, offset=0, response=None):
+    return list_incidents(
+        response=response or Response(),
+        status=status,
+        origin=origin,
+        branch=branch,
+        category=category,
+        limit=limit,
+        offset=offset,
+        repository=repository,
+    )
 
 
 def test_lin_f1_without_filters_returns_newest_first(repository, add_incident):
@@ -59,3 +69,56 @@ def test_lin_x1_filter_values_outside_the_briefing_or_legacy_are_rejected(enum, 
     # FastAPI valida el parámetro con estos enums: un valor legacy o inventado no llega a la ruta.
     with pytest.raises(ValueError):
         enum(value)
+
+
+# --- Paginación (limit, offset y X-Total-Count) ----------------------------------------------------
+
+
+def ids_of(incidents):
+    return [incident.id for incident in incidents]
+
+
+def test_lin_p1_without_limit_returns_all_and_the_total(repository, add_incident):
+    created = [add_incident(now=T0 + timedelta(minutes=n)) for n in range(3)]
+    response = Response()
+
+    assert ids_of(listing(repository, response=response)) == [c.id for c in reversed(created)]
+    assert response.headers["X-Total-Count"] == "3"
+
+
+def test_lin_p1_limit_and_offset_return_one_page_of_the_ordered_list(repository, add_incident):
+    created = [add_incident(now=T0 + timedelta(minutes=n)) for n in range(5)]
+    newest_first = [c.id for c in reversed(created)]
+    response = Response()
+
+    assert ids_of(listing(repository, limit=2, offset=0)) == newest_first[0:2]
+    assert ids_of(listing(repository, limit=2, offset=2, response=response)) == newest_first[2:4]
+    assert ids_of(listing(repository, limit=2, offset=4)) == newest_first[4:]
+    # El total no depende de la página.
+    assert response.headers["X-Total-Count"] == "5"
+
+
+def test_lin_p1_total_counts_only_the_filtered_incidents(repository, add_incident):
+    add_incident(status="in_progress")
+    add_incident(status="in_progress")
+    add_incident(status="open")
+    response = Response()
+
+    page = listing(repository, status=IncidentStatus.IN_PROGRESS, limit=1, response=response)
+
+    assert len(page) == 1
+    assert response.headers["X-Total-Count"] == "2"
+
+
+def test_lin_p1_offset_past_the_end_is_an_empty_page_with_the_total(repository, add_incident):
+    add_incident()
+    response = Response()
+
+    assert listing(repository, limit=50, offset=10, response=response) == []
+    assert response.headers["X-Total-Count"] == "1"
+
+
+def test_lin_p1_offset_without_limit_returns_the_rest(repository, add_incident):
+    created = [add_incident(now=T0 + timedelta(minutes=n)) for n in range(3)]
+
+    assert ids_of(listing(repository, offset=1)) == [created[1].id, created[0].id]

@@ -127,6 +127,44 @@ def test_invalid_filter_is_400(api):
     assert error(response)["details"][0]["field"] == "status"
 
 
+def test_list_pages_with_limit_and_offset_and_sends_the_total(api):
+    for _ in range(3):
+        create(api)
+
+    first = api.get(URL, params={"limit": 2})
+    second = api.get(URL, params={"limit": 2, "offset": 2})
+
+    assert [row["id"] for row in first.json()] == [3, 2]
+    assert [row["id"] for row in second.json()] == [1]
+    assert first.headers["X-Total-Count"] == second.headers["X-Total-Count"] == "3"
+
+
+def test_list_without_limit_still_returns_everything_with_the_total(api):
+    for _ in range(3):
+        create(api)
+
+    response = api.get(URL)
+
+    assert len(response.json()) == 3
+    assert response.headers["X-Total-Count"] == "3"
+
+
+@pytest.mark.parametrize(
+    ("params", "field"),
+    [({"limit": 0}, "limit"), ({"limit": 201}, "limit"), ({"limit": "diez"}, "limit"), ({"offset": -1}, "offset")],
+)
+def test_invalid_limit_or_offset_is_400(api, params, field):
+    response = api.get(URL, params=params)
+    assert response.status_code == 400
+    assert error(response)["details"][0]["field"] == field
+
+
+def test_openapi_documents_the_total_count_header():
+    operation = app.openapi()["paths"]["/api/v1/incidents"]["get"]
+    assert "X-Total-Count" in operation["responses"]["200"]["headers"]
+    assert {param["name"] for param in operation["parameters"]} >= {"limit", "offset"}
+
+
 def test_get_returns_the_incident(api):
     created = create(api)
     assert api.get(f"{URL}/1").json() == created
