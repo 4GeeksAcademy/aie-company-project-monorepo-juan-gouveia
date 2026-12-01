@@ -88,7 +88,7 @@ def test_token_signed_with_another_key_is_rejected():
 
 
 def test_tampered_token_is_rejected():
-    header, payload, signature = create_access_token(USER_ID).split(".")
+    header, _payload, signature = create_access_token(USER_ID).split(".")
     tampered = jwt.encode({"sub": "otro-usuario", "iat": 0, "exp": 4_000_000_000}, "x" * 32).split(".")[1]
     with pytest.raises(InvalidTokenError):
         decode_access_token(f"{header}.{tampered}.{signature}")
