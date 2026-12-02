@@ -86,3 +86,49 @@ def test_un_error_al_cargar_no_guarda_nada(cache):
 def test_exige_un_ttl_positivo(ttl):
     with pytest.raises(ValueError):
         TTLCache(ttl_seconds=ttl)
+
+
+# --- Tope de entradas (paginación: claves con texto libre) -----------------------------------
+
+
+def test_con_el_tope_alcanzado_se_retira_la_entrada_mas_antigua(clock):
+    cache = TTLCache[str](ttl_seconds=60, clock=clock, max_entries=2)
+    for key in ("a", "b", "c"):
+        cache.get_or_load(key, lambda key=key: key.upper())
+
+    assert (cache.get("a"), cache.get("b"), cache.get("c")) == (None, "B", "C")
+
+
+def test_con_el_tope_alcanzado_se_retiran_antes_las_expiradas(clock):
+    cache = TTLCache[str](ttl_seconds=60, clock=clock, max_entries=2)
+    cache.get_or_load("a", lambda: "A")
+    clock.now += 30
+    cache.get_or_load("b", lambda: "B")
+    clock.now += 40  # "a" expiró; "b" sigue vigente.
+    cache.get_or_load("c", lambda: "C")
+
+    assert (cache.get("a"), cache.get("b"), cache.get("c")) == (None, "B", "C")
+
+
+def test_recargar_una_clave_expirada_no_retira_otra_vigente(clock):
+    cache = TTLCache[str](ttl_seconds=60, clock=clock, max_entries=2)
+    cache.get_or_load("b", lambda: "B")
+    clock.now += 30
+    cache.get_or_load("a", lambda: "A")
+    clock.now += 30  # "b" expiró; "a" sigue vigente.
+    cache.get_or_load("b", lambda: "B2")
+
+    assert (cache.get("a"), cache.get("b")) == ("A", "B2")
+
+
+def test_sin_tope_no_retira_nada(cache):
+    for number in range(500):
+        cache.get_or_load(f"k{number}", lambda: "v")
+
+    assert cache.get("k0") == "v"
+
+
+@pytest.mark.parametrize("max_entries", [0, -1])
+def test_exige_un_tope_positivo(max_entries):
+    with pytest.raises(ValueError):
+        TTLCache[str](ttl_seconds=60, max_entries=max_entries)

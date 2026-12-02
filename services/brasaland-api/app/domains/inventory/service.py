@@ -11,14 +11,15 @@
 - **Trazabilidad:** cada orden guarda el `user_uuid` del usuario autenticado, que llega del token.
 - **Sin N+1:** cada listado es un número fijo de consultas, sin importar cuántas filas haya. El
   stock se suma en SQL con subconsultas agrupadas, y las órdenes se cargan con su ingrediente
-  mediante un `join`. Solo se usa lo que exporta `sqlmodel` (`select`, `func`, `col`).
+  mediante un `join`, entradas y salidas juntas en un `UNION ALL` para paginarlas por fecha. Solo
+  se usa lo que exporta `sqlmodel` (`select`, `func`, `col`, `union_all`…).
 - **Caché:** cada escritura confirmada limpia la caché de lecturas del inventario (`cache.py`) justo
   después del `commit`; una escritura rechazada no la toca, porque no cambió nada.
 
 Las funciones devuelven schemas de `schemas.py`, nunca objetos ORM.
 """
 
-from sqlmodel import Session, col, func, select
+from sqlmodel import Float, Session, String, cast, col, func, literal, null, or_, select, union_all
 
 from app.core.errors import ApiError
 from app.domains.inventory.cache import invalidate_inventory
@@ -31,7 +32,9 @@ from app.domains.inventory.schemas import (
     IngredientExitCreate,
     IngredientExitRead,
     IngredientRead,
+    OrderFilters,
     OrdersRead,
+    OrderType,
 )
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
@@ -272,22 +275,101 @@ def create_exit(session: Session, data: IngredientExitCreate, user_uuid: str) ->
     return _to_exit_read(exit_, ingredient)
 
 
-def list_orders(session: Session) -> OrdersRead:
+def _orders_union(filters: OrderFilters):
+    """Entradas y salidas en una sola tabla derivada (`UNION ALL`), con los filtros aplicados.
+
+    Cada fila lleva su `kind` y las columnas de los dos tipos; las que no tiene su tipo van a NULL.
+    """
+    parts = []
+    if filters.type in (None, OrderType.INBOUND):
+        parts.append(
+            _filtered(
+                select(
+                    literal(OrderType.INBOUND.value).label("kind"),
+                    *_order_columns(IngredientEntry),
+                    col(IngredientEntry.supplier_name).label("supplier_name"),
+                    col(IngredientEntry.unit_cost).label("unit_cost"),
+                    cast(null(), String).label("reason"),
+                    cast(null(), String).label("waste_reason"),
+                ).join(Ingredient, IngredientEntry.ingredient_id == Ingredient.id),
+                IngredientEntry,
+                filters,
+            )
+        )
+    if filters.type in (None, OrderType.OUTBOUND):
+        parts.append(
+            _filtered(
+                select(
+                    literal(OrderType.OUTBOUND.value).label("kind"),
+                    *_order_columns(IngredientExit),
+                    cast(null(), String).label("supplier_name"),
+                    cast(null(), Float).label("unit_cost"),
+                    col(IngredientExit.reason).label("reason"),
+                    col(IngredientExit.waste_reason).label("waste_reason"),
+                ).join(Ingredient, IngredientExit.ingredient_id == Ingredient.id),
+                IngredientExit,
+                filters,
+            )
+        )
+    return union_all(*parts).subquery("orders")
+
+
+def _order_columns(model: type[IngredientEntry] | type[IngredientExit]) -> list:
+    """Columnas comunes de una orden y de su ingrediente, con los nombres de `OrderReadBase`."""
+    return [
+        col(model.id).label("id"),
+        col(model.ingredient_id).label("ingredient_id"),
+        col(Ingredient.name).label("ingredient_name"),
+        col(Ingredient.sku).label("ingredient_sku"),
+        col(Ingredient.unit).label("ingredient_unit"),
+        col(model.quantity).label("quantity"),
+        col(model.location_id).label("location_id"),
+        col(model.created_at).label("created_at"),
+        col(model.user_uuid).label("user_uuid"),
+    ]
+
+
+def _filtered(query, model: type[IngredientEntry] | type[IngredientExit], filters: OrderFilters):
+    if filters.ingredient_id is not None:
+        query = query.where(col(model.ingredient_id) == filters.ingredient_id)
+    if filters.q:
+        # `autoescape`: un % o un _ en el texto se buscan tal cual, no como comodines.
+        query = query.where(
+            or_(
+                col(Ingredient.name).icontains(filters.q, autoescape=True),
+                col(Ingredient.sku).icontains(filters.q, autoescape=True),
+            )
+        )
+    return query
+
+
+def list_orders(
+    session: Session, filters: OrderFilters | None = None, *, limit: int | None = None, offset: int = 0
+) -> OrdersRead:
     """Entradas y salidas con los datos de su ingrediente, de la más reciente a la más antigua.
 
-    Dos consultas en total (una por tabla, cada una con su `join`), haya las órdenes que haya.
+    Una sola consulta, haya las órdenes que haya: la página se calcula sobre entradas y salidas
+    juntas (por fecha, y a igual fecha entradas antes que salidas y el `id` mayor antes) y después
+    se reparte en las dos listas, que conservan cada una ese orden. Sin `limit`, todas desde `offset`.
     """
-    entries = session.exec(
-        select(IngredientEntry, Ingredient)
-        .join(Ingredient, IngredientEntry.ingredient_id == Ingredient.id)
-        .order_by(col(IngredientEntry.created_at).desc(), col(IngredientEntry.id).desc())
-    ).all()
-    exits = session.exec(
-        select(IngredientExit, Ingredient)
-        .join(Ingredient, IngredientExit.ingredient_id == Ingredient.id)
-        .order_by(col(IngredientExit.created_at).desc(), col(IngredientExit.id).desc())
-    ).all()
-    return OrdersRead(
-        inbound=[_to_entry_read(entry, ingredient) for entry, ingredient in entries],
-        outbound=[_to_exit_read(exit_, ingredient) for exit_, ingredient in exits],
-    )
+    orders = _orders_union(filters or OrderFilters())
+    query = select(*orders.c).order_by(orders.c.created_at.desc(), orders.c.kind, orders.c.id.desc()).offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    inbound: list[IngredientEntryRead] = []
+    outbound: list[IngredientExitRead] = []
+    for row in session.exec(query).mappings():
+        fields = dict(row)
+        if fields.pop("kind") == OrderType.INBOUND.value:
+            del fields["reason"], fields["waste_reason"]
+            inbound.append(IngredientEntryRead(**fields))
+        else:
+            del fields["supplier_name"], fields["unit_cost"]
+            outbound.append(IngredientExitRead(**fields))
+    return OrdersRead(inbound=inbound, outbound=outbound)
+
+
+def count_orders(session: Session, filters: OrderFilters | None = None) -> int:
+    """Órdenes (entradas más salidas) que cumplen los filtros: una consulta."""
+    orders = _orders_union(filters or OrderFilters())
+    return session.exec(select(func.count()).select_from(orders)).one()

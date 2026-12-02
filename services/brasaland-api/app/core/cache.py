@@ -24,10 +24,17 @@ class TTLCache(Generic[T]):
     leer, cargar e invalidar a la vez.
     """
 
-    def __init__(self, ttl_seconds: float, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, ttl_seconds: float, clock: Callable[[], float] = time.monotonic, *, max_entries: int | None = None
+    ):
         if ttl_seconds <= 0:
             raise ValueError("El TTL debe ser mayor que 0: sin expiración, un dato obsoleto viviría para siempre.")
+        if max_entries is not None and max_entries < 1:
+            raise ValueError("El tope de entradas debe ser al menos 1.")
         self.ttl_seconds = ttl_seconds
+        # Sin tope, las claves expiradas solo se retiran al pedirlas de nuevo: sirve cuando hay pocas
+        # claves fijas. Con claves que dependen de lo que escribe el usuario, hace falta un tope.
+        self.max_entries = max_entries
         self._clock = clock
         self._entries: dict[str, tuple[float, T]] = {}
         # Sube en cada invalidación. Una carga que empezó antes de una invalidación no guarda su
@@ -51,7 +58,7 @@ class TTLCache(Generic[T]):
         """Devuelve `(valor, acierto)`. Si no hay valor vigente, llama a `load()` y lo guarda.
 
         `load()` se ejecuta fuera del bloqueo: una consulta lenta no frena al resto de claves. Si dos
-        peticiones fallan a la vez, las dos cargan; es aceptable con tan pocas claves.
+        peticiones fallan a la vez con la misma clave, las dos cargan; es aceptable.
         """
         cached = self.get(key)
         if cached is not None:
@@ -61,8 +68,21 @@ class TTLCache(Generic[T]):
         value = load()
         with self._lock:
             if generation == self._generation:
-                self._entries[key] = (self._clock() + self.ttl_seconds, value)
+                now = self._clock()
+                # Se retira antes de guardarla para que pase al final del orden de inserción.
+                self._entries.pop(key, None)
+                self._make_room(now)
+                self._entries[key] = (now + self.ttl_seconds, value)
         return value, False
+
+    def _make_room(self, now: float) -> None:
+        """Con el tope alcanzado, retira primero las expiradas y después las más antiguas."""
+        if self.max_entries is None or len(self._entries) < self.max_entries:
+            return
+        for key in [key for key, (expires_at, _) in self._entries.items() if now >= expires_at]:
+            del self._entries[key]
+        while len(self._entries) >= self.max_entries:
+            del self._entries[next(iter(self._entries))]
 
     def invalidate(self) -> None:
         """Vacía la caché: los datos de los que dependen sus valores han cambiado."""

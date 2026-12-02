@@ -55,6 +55,13 @@ class WasteReason(StrEnum):
     THEFT_SUSPECTED = "theft_suspected"
 
 
+class OrderType(StrEnum):
+    """Tipo de orden en el filtro de GET /inventory/orders: entradas o salidas."""
+
+    INBOUND = "inbound"
+    OUTBOUND = "outbound"
+
+
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_LENGTH)]
 Sku = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SKU_MAX_LENGTH)]
 SupplierName = Annotated[
@@ -186,7 +193,26 @@ class IngredientExitRead(OrderReadBase):
 
 
 class OrdersRead(BaseModel):
-    """Respuesta de GET /inventory/orders: entradas y salidas, de la más reciente a la más antigua."""
+    """Respuesta de GET /inventory/orders: entradas y salidas, de la más reciente a la más antigua.
+
+    Con `limit`, cada lista lleva solo su parte de la página, que se calcula sobre las dos juntas.
+    """
 
     inbound: list[IngredientEntryRead]
     outbound: list[IngredientExitRead]
+
+
+class OrderFilters(BaseModel):
+    """Filtros de GET /inventory/orders; sin ninguno, todas las órdenes."""
+
+    model_config = ConfigDict(frozen=True)
+
+    type: OrderType | None = None
+    # Texto buscado en el nombre o el SKU del ingrediente, sin distinguir mayúsculas.
+    q: str | None = None
+    ingredient_id: int | None = None
+
+    def cache_key(self) -> str:
+        """Una clave distinta por combinación; `q` sin mayúsculas, porque la búsqueda no las distingue."""
+        q = self.q.lower() if self.q else ""
+        return f"type={self.type or ''}&ingredient_id={self.ingredient_id or ''}&q={q}"

@@ -266,3 +266,90 @@ def test_invalid_waste_reason_is_422(api, headers, beef):
 
     assert response.status_code == 422
     assert response.json()["error"]["details"][0]["field"] == "waste_reason"
+
+
+# --- Filtros y páginas de GET /orders (paginación, P1–P3) -------------------------------------
+
+
+@pytest.fixture
+def history(api, headers, beef):
+    """Falda de ternera (1) y Chimichurri (2): 3 entradas y 2 salidas en total."""
+    sauce = ingredient_data(name="Chimichurri", sku="BRS-SAUCE-001", unit="litro", category="sauce")
+    assert api.post(f"{BASE}/products", json=sauce, headers=headers).status_code == 201
+    for path, data in [
+        ("inbound", entry_data(ingredient_id=2, quantity=20.0)),
+        ("outbound", exit_data(quantity=5.0)),
+        ("inbound", entry_data(quantity=10.0)),
+        ("outbound", exit_data(ingredient_id=2, quantity=2.0, reason="waste")),
+    ]:
+        assert api.post(f"{BASE}/orders/{path}", json=data, headers=headers).status_code == 201
+
+
+def size(body: dict) -> int:
+    return len(body["inbound"]) + len(body["outbound"])
+
+
+def test_orders_without_limit_return_everything_with_the_total(api, headers, history):
+    response = api.get(f"{BASE}/orders", headers=headers)
+
+    assert response.status_code == 200
+    assert size(response.json()) == 5
+    assert response.headers["X-Total-Count"] == "5"
+
+
+def test_orders_pages_cover_every_order_once_with_the_same_total(api, headers, history):
+    pages = [api.get(f"{BASE}/orders", params={"limit": 2, "offset": offset}, headers=headers) for offset in (0, 2, 4)]
+
+    assert [size(page.json()) for page in pages] == [2, 2, 1]
+    assert {page.headers["X-Total-Count"] for page in pages} == {"5"}
+    seen = [(kind, item["id"]) for page in pages for kind in ("inbound", "outbound") for item in page.json()[kind]]
+    assert len(set(seen)) == 5
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"type": "inbound"}, (3, 0)),
+        ({"type": "outbound"}, (0, 2)),
+        ({"q": "chimi"}, (1, 1)),
+        ({"q": "BRS-BEEF"}, (2, 1)),
+        ({"q": "  "}, (3, 2)),
+        ({"ingredient_id": 1, "type": "inbound"}, (2, 0)),
+        ({"ingredient_id": 99}, (0, 0)),
+    ],
+    ids=["type-inbound", "type-outbound", "q-name", "q-sku", "q-blank", "ingredient-inbound", "ingredient-unknown"],
+)
+def test_orders_filters_apply_to_the_body_and_the_total(api, headers, history, params, expected):
+    response = api.get(f"{BASE}/orders", params=params, headers=headers)
+
+    body = response.json()
+    assert (len(body["inbound"]), len(body["outbound"])) == expected
+    assert response.headers["X-Total-Count"] == str(sum(expected))
+
+
+@pytest.mark.parametrize(
+    ("params", "field"),
+    [
+        ({"limit": 0}, "limit"),
+        ({"limit": 201}, "limit"),
+        ({"limit": "diez"}, "limit"),
+        ({"offset": -1}, "offset"),
+        ({"type": "transfer"}, "type"),
+        ({"ingredient_id": 0}, "ingredient_id"),
+        ({"q": "x" * 121}, "q"),
+    ],
+    ids=["limit-0", "limit-201", "limit-text", "offset-negative", "type-unknown", "ingredient-0", "q-too-long"],
+)
+def test_orders_invalid_params_are_422(api, headers, params, field):
+    response = api.get(f"{BASE}/orders", params=params, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_request"
+    assert response.json()["error"]["details"][0]["field"] == field
+
+
+def test_openapi_documents_the_orders_filters_and_total_count_header():
+    operation = app.openapi()["paths"][f"{BASE}/orders"]["get"]
+
+    assert {"X-Total-Count", "X-Cache"} <= operation["responses"]["200"]["headers"].keys()
+    assert {param["name"] for param in operation["parameters"]} == {"type", "q", "ingredient_id", "limit", "offset"}

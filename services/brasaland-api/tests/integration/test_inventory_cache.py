@@ -166,3 +166,42 @@ def test_una_escritura_fuera_de_la_api_solo_se_ve_al_expirar_el_ttl(
     refreshed = api.get(path, headers=headers)
     assert refreshed.headers["X-Cache"] == "MISS"
     assert refreshed.content != before
+
+
+# --- Caché por parámetros de GET /orders (paginación, P2) ------------------------------------
+
+
+def test_cada_pagina_y_filtro_de_ordenes_tiene_su_propia_entrada(api, headers, beef):
+    first_page = api.get(ORDERS, params={"limit": 1}, headers=headers)
+    second_page = api.get(ORDERS, params={"limit": 1, "offset": 1}, headers=headers)
+    inbound = api.get(ORDERS, params={"type": "inbound"}, headers=headers)
+    first_again = api.get(ORDERS, params={"limit": 1}, headers=headers)
+
+    assert [r.headers["X-Cache"] for r in (first_page, second_page, inbound, first_again)] == ["MISS", "MISS", "MISS", "HIT"]
+    assert first_again.content == first_page.content
+
+
+def test_un_acierto_devuelve_tambien_el_total(api, headers, beef):
+    first = api.get(ORDERS, params={"limit": 1}, headers=headers)
+    second = api.get(ORDERS, params={"limit": 1}, headers=headers)
+
+    assert second.headers["X-Cache"] == "HIT"
+    assert first.headers["X-Total-Count"] == second.headers["X-Total-Count"] == "1"
+
+
+def test_la_busqueda_comparte_entrada_sin_importar_mayusculas_ni_espacios(api, headers, beef):
+    api.get(ORDERS, params={"q": "Ternera"}, headers=headers)
+
+    assert api.get(ORDERS, params={"q": " TERNERA "}, headers=headers).headers["X-Cache"] == "HIT"
+
+
+def test_una_escritura_limpia_todas_las_paginas_y_actualiza_el_total(api, headers, beef):
+    pages = [{"limit": 1}, {"limit": 1, "type": "inbound"}, {"ingredient_id": 1}]
+    for params in pages:
+        api.get(ORDERS, params=params, headers=headers)
+
+    api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=1.0), headers=headers)
+
+    after = [api.get(ORDERS, params=params, headers=headers) for params in pages]
+    assert [r.headers["X-Cache"] for r in after] == ["MISS", "MISS", "MISS"]
+    assert [r.headers["X-Total-Count"] for r in after] == ["2", "1", "2"]

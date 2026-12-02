@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import event
 
 from app.domains.inventory.router import get_product
-from app.domains.inventory.service import list_ingredients, list_orders
+from app.domains.inventory.schemas import OrderFilters
+from app.domains.inventory.service import count_orders, list_ingredients, list_orders
 
 
 @pytest.fixture
@@ -54,16 +55,28 @@ def test_products_list_query_count_does_not_grow(populate, session, query_counte
 
 
 @pytest.mark.parametrize("size", [1, 20])
-def test_orders_list_is_two_queries_for_any_number_of_orders(populate, session, query_counter, size):
+def test_orders_page_and_total_are_two_queries_for_any_number_of_orders(populate, session, query_counter, size):
     populate(size)
     session.expunge_all()  # Sin objetos en memoria: todo lo que se lea tiene que venir de la consulta.
 
     orders_count = query_counter(lambda: list_orders(session=session))
+    total_count = query_counter(lambda: count_orders(session))
     orders = list_orders(session=session)
 
-    assert orders_count == 2
+    # Entradas y salidas en una sola consulta (UNION ALL), más una para el total.
+    assert (orders_count, total_count) == (1, 1)
     assert (len(orders.inbound), len(orders.outbound)) == (2 * size, size)
     assert {item.ingredient_sku for item in orders.inbound} == {f"BRS-TEST-{n:03d}" for n in range(1, size + 1)}
+    assert count_orders(session) == 3 * size
+
+
+@pytest.mark.parametrize("size", [1, 20])
+def test_a_filtered_page_is_still_one_query(populate, session, query_counter, size):
+    populate(size)
+    filters = OrderFilters(type="inbound", q="test", ingredient_id=1)
+
+    assert query_counter(lambda: list_orders(session, filters, limit=1, offset=1)) == 1
+    assert query_counter(lambda: count_orders(session, filters)) == 1
 
 
 def test_single_product_is_a_single_query(populate, session, query_counter):

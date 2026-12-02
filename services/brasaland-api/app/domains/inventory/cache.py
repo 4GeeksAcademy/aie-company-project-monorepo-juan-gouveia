@@ -2,8 +2,9 @@
 
 - `GET /inventory/products`: cada petición es una ida y vuelta a Supabase (~100 ms) y es la lectura
   más frecuente (lista de ingredientes, formulario de salida y panel de stock).
-- `GET /inventory/orders`: devuelve el historial completo; con ~21 000 órdenes tarda ~1,3 s (consulta,
-  modelos, validación y 5,8 MB de JSON).
+- `GET /inventory/orders`: sin `limit` devuelve el historial completo; con ~21 000 órdenes tarda
+  ~1,3 s (consulta, modelos, validación y 5,8 MB de JSON). Se guarda cada combinación de filtros y
+  página por separado, con su total (`X-Total-Count`).
 
 Se guarda el JSON ya serializado, no los modelos: un acierto solo envía bytes.
 
@@ -17,6 +18,7 @@ esa invalidación no ve: escrituras de otros procesos (scripts de semilla, panel
 """
 
 from app.core.cache import TTLCache
+from app.domains.inventory.schemas import OrderFilters
 
 # Stock: se consulta justo antes de registrar una salida. Si alguien escribe fuera de la API, el
 # usuario podría ver hasta 60 s un stock desactualizado; la salida no se rompe por eso, porque la
@@ -26,15 +28,23 @@ PRODUCTS_TTL_SECONDS = 60
 # 5 minutos en aparecer no tiene consecuencias, y cada recarga evitada ahorra ~1,3 s.
 ORDERS_TTL_SECONDS = 300
 
-products_cache: TTLCache[bytes] = TTLCache(PRODUCTS_TTL_SECONDS)
-orders_cache: TTLCache[bytes] = TTLCache(ORDERS_TTL_SECONDS)
+# Historial: una entrada por combinación de filtros y página. `q` es texto libre, así que el número
+# de claves no está acotado; el tope retira las más antiguas para que la memoria no crezca sin fin.
+ORDERS_MAX_ENTRIES = 256
 
-ORDERS_KEY = "orders"
+products_cache: TTLCache[bytes] = TTLCache(PRODUCTS_TTL_SECONDS)
+# Guarda el JSON de la página y el total para `X-Total-Count`.
+orders_cache: TTLCache[tuple[bytes, int]] = TTLCache(ORDERS_TTL_SECONDS, max_entries=ORDERS_MAX_ENTRIES)
 
 
 def products_key(country: str | None) -> str:
     """Una entrada por filtro: todos los mercados, CO o US."""
     return f"products:{country or 'all'}"
+
+
+def orders_key(filters: OrderFilters, limit: int | None, offset: int) -> str:
+    """Una entrada por filtros y página."""
+    return f"orders:{filters.cache_key()}&limit={limit or ''}&offset={offset}"
 
 
 def invalidate_inventory() -> None:
