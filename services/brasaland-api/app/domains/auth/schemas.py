@@ -33,6 +33,9 @@ class CurrentUser(BaseModel):
     id: str = Field(description="UUID del usuario (`user_uuid` en otros módulos)")
     email: str = Field(description="Email de la propia cuenta")
     role: Role = Field(description="Rol de la cuenta: admin, manager o user")
+    location_id: int | None = Field(
+        description="Local de la cuenta (1–14); null si no tiene. Gerentes y usuarios solo registran órdenes de ese local"
+    )
     profile: ProfileRead | None = Field(description="Nombre visible y datos de contacto; null si no tiene perfil")
 
 

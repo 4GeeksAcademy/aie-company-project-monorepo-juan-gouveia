@@ -28,12 +28,21 @@ INVENTORY_ROUTES = [
     ("get", f"{BASE}/orders"),
     # Alertas de precio (PR 4): una lectura más, fuera del briefing del Hito 5, que no cambia el stock.
     ("get", f"{BASE}/price-alerts"),
+    # Mínimos por local (PR 5, D5): fijar y quitar el mínimo de un local. Tampoco cambian el stock.
+    ("put", f"{BASE}/products/1/minimums/1"),
+    ("delete", f"{BASE}/products/1/minimums/1"),
 ]
+
+
+def openapi_path(path: str) -> str:
+    """La ruta de prueba con sus parámetros como los escribe OpenAPI."""
+    return path.replace("/minimums/1", "/minimums/{location_id}").replace("/products/1", "/products/{ingredient_id}")
 
 
 @pytest.fixture
 def headers(make_user):
-    _, user_headers = make_user("operaciones@brasaland.com", role=Role.MANAGER)
+    # Un admin registra órdenes en cualquier local (PR 5, D4); los permisos por local van aparte.
+    _, user_headers = make_user("operaciones@brasaland.com", role=Role.ADMIN)
     return user_headers
 
 
@@ -47,7 +56,7 @@ def beef(api, headers):
 # --- Router y protección ---------------------------------------------------------------------
 
 
-def test_router_exposes_the_six_briefing_routes_plus_price_alerts_and_none_to_edit_stock():
+def test_router_exposes_the_six_briefing_routes_plus_alerts_and_minimums_and_none_to_edit_stock():
     # Desde el esquema OpenAPI: lo que la API publica, sea cual sea su organización interna de routers.
     routes = {
         (method.upper(), path)
@@ -55,7 +64,7 @@ def test_router_exposes_the_six_briefing_routes_plus_price_alerts_and_none_to_ed
         if path.startswith(BASE)
         for method in operations
     }
-    assert routes == {(method.upper(), path.replace("/1", "/{ingredient_id}")) for method, path in INVENTORY_ROUTES}
+    assert routes == {(method.upper(), openapi_path(path)) for method, path in INVENTORY_ROUTES}
 
 
 @pytest.mark.parametrize(("method", "path"), INVENTORY_ROUTES, ids=[f"{m.upper()} {p}" for m, p in INVENTORY_ROUTES])
@@ -174,7 +183,8 @@ def test_missing_product_is_404(api, headers):
 
 
 def test_each_order_stores_the_uuid_of_the_user_who_sent_it(api, make_user, headers, beef):
-    other, other_headers = make_user("cocina@brasaland.com")
+    # Un usuario de cocina con el local de la carne (Medellín Centro).
+    other, other_headers = make_user("cocina@brasaland.com", location_id=1)
 
     response = api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=2.0), headers=other_headers)
 
@@ -245,7 +255,7 @@ def test_orders_list_has_ingredient_data_and_only_schema_fields(api, headers, be
 
 
 def test_order_creation_returns_the_flat_projection(api, make_user, beef):
-    user, user_headers = make_user("cocina@brasaland.com")
+    user, user_headers = make_user("cocina@brasaland.com", location_id=1)
 
     response = api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=2.0, reason="waste"), headers=user_headers)
 

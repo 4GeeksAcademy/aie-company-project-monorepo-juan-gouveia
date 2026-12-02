@@ -21,7 +21,7 @@ cabecera `X-Total-Count`.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from pydantic import TypeAdapter
 from sqlmodel import Session
 
@@ -30,6 +30,7 @@ from app.domains.auth.dependencies import get_current_user, require_manager_or_a
 from app.domains.inventory import price_alerts, service
 from app.domains.inventory.cache import orders_cache, orders_key, products_cache, products_key
 from app.domains.inventory.models import NAME_MAX_LENGTH
+from app.domains.inventory.permissions import ensure_can_set_minimum, ensure_can_use_location
 from app.domains.inventory.schemas import (
     MAX_LOCATION_ID,
     MIN_LOCATION_ID,
@@ -40,6 +41,8 @@ from app.domains.inventory.schemas import (
     IngredientExitCreate,
     IngredientExitCreated,
     IngredientRead,
+    LocationStock,
+    MinimumUpdate,
     OrderFilters,
     OrdersRead,
     OrderType,
@@ -79,6 +82,19 @@ LocationQuery = Annotated[
         description="Local (1–14): `stock_by_location` trae solo ese local, con su mínimo",
     ),
 ]
+ACCOUNT_LOCATION = {
+    403: {
+        "description": "La cuenta no tiene local asignado (`location_not_assigned`) o la orden es de otro local "
+        "(`location_not_allowed`); un admin puede usar cualquiera"
+    }
+}
+MINIMUM_FORBIDDEN = {
+    403: {
+        "description": "Un usuario no cambia mínimos (`forbidden`); un gerente, solo los de su local "
+        "(`location_not_assigned` o `location_not_allowed`)"
+    }
+}
+MinimumLocation = Annotated[int, Path(ge=MIN_LOCATION_ID, le=MAX_LOCATION_ID, description="Local (1–14)")]
 CACHED = {"X-Cache": {"description": "`HIT` si la respuesta salió de la caché; `MISS` si se consultó la base"}}
 TOTAL_COUNT = {
     "X-Total-Count": {
@@ -143,14 +159,18 @@ def get_product(
     "/orders/inbound",
     response_model=IngredientEntryRead,
     status_code=status.HTTP_201_CREATED,
-    responses={**NOT_FOUND, **LOCATION},
+    responses={**ACCOUNT_LOCATION, **NOT_FOUND, **LOCATION},
 )
 def create_inbound_order(
     data: IngredientEntryCreate,
     current_user: User = Depends(get_current_user),
     session: Session = Depends(get_db),
 ) -> IngredientEntryRead:
-    """Registra una entrega de proveedor (`IngredientEntry`), que suma stock."""
+    """Registra una entrega de proveedor (`IngredientEntry`), que suma stock.
+
+    Un gerente o un usuario solo en el local de su cuenta; un admin, en cualquiera (PR 5, D4).
+    """
+    ensure_can_use_location(current_user, data.location_id)
     return service.create_entry(session, data, current_user.id)
 
 
@@ -163,6 +183,7 @@ def create_inbound_order(
             "description": "La salida dejaría en negativo el stock del ingrediente en su local "
             "(`insufficient_stock`); no se escribe nada"
         },
+        **ACCOUNT_LOCATION,
         **NOT_FOUND,
         **LOCATION,
         503: {
@@ -180,8 +201,46 @@ def create_outbound_order(
 
     La respuesta añade el stock del ingrediente en el local antes y después de la salida y su mínimo:
     el backoffice sabe así si la salida hizo cruzar el mínimo, sin otra llamada.
+
+    Un gerente o un usuario solo en el local de su cuenta; un admin, en cualquiera (PR 5, D4).
     """
+    ensure_can_use_location(current_user, data.location_id)
     return service.create_exit(session, data, current_user.id)
+
+
+@router.put(
+    "/products/{ingredient_id}/minimums/{location_id}",
+    response_model=LocationStock,
+    responses={**MINIMUM_FORBIDDEN, **NOT_FOUND, **STOCK_LOCATION},
+)
+def set_minimum(
+    ingredient_id: int,
+    location_id: MinimumLocation,
+    data: MinimumUpdate,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_db),
+) -> LocationStock:
+    """Fija el mínimo de stock del ingrediente en el local (PR 5, D5). Devuelve el stock y el mínimo de
+    ese local. Un admin, en cualquier local; un gerente, en el suyo."""
+    ensure_can_set_minimum(current_user, location_id)
+    return service.set_minimum(session, ingredient_id, location_id, data.min_quantity, current_user.id)
+
+
+@router.delete(
+    "/products/{ingredient_id}/minimums/{location_id}",
+    response_model=LocationStock,
+    responses={**MINIMUM_FORBIDDEN, **NOT_FOUND, **STOCK_LOCATION},
+)
+def reset_minimum(
+    ingredient_id: int,
+    location_id: MinimumLocation,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_db),
+) -> LocationStock:
+    """Quita el mínimo configurado: vuelve a regir el de la unidad (40 kg, 25 litros, 100 unidades).
+    Si no había ninguno, no cambia nada. Devuelve el stock y el mínimo de ese local."""
+    ensure_can_set_minimum(current_user, location_id)
+    return service.reset_minimum(session, ingredient_id, location_id)
 
 
 @router.get(

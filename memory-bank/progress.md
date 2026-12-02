@@ -396,7 +396,7 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
 
 0. **Stock y mínimos por local (rama `feature/stock-by-location`)** — En curso (2026-12-02), desde `main` (`21e10d2`). PR 5 del plan de PR: brechas B3 y B10 del plan de telemetría. Hoy el stock es global por ingrediente (D7 del Hito 5), no hay mínimos configurables y las cuentas no tienen local, así que `stock_threshold_triggered` no mide el quiebre de cada local y cualquier cuenta registra órdenes en cualquier local. Plan en `docs/_private/plan-stock-por-local.md`; decisiones del desarrollador:
    - **D1 (alcance):** stock por local en todo lo operativo (regla del 400, formularios, mínimos, quiebres); `GET /inventory/products` mantiene `current_stock` global, la fórmula de la regla 1 que comprueba el evaluador, y añade el stock por local.
-   - **D2:** los 2 stocks negativos heredados de Medellín Poblado (salidas de prueba con la regla global) se dejan y se muestran con un aviso; no se inventan entradas.
+   - **D2:** los 2 stocks negativos heredados de Medellín Laureles (salidas de prueba con la regla global) se dejan y se muestran con un aviso; no se inventan entradas.
    - **D3 (mínimos):** el de la unidad (40 kg, 25 litros, 100 unidades) más excepciones por ingrediente y local en una tabla `stock_thresholds`.
    - **D4 (B10):** local obligatorio en cada cuenta y aplicado por la API: gerentes y usuarios solo registran órdenes de su local (403 si no); sin local, no registran órdenes; el admin, cualquiera.
    - **D5:** los mínimos los cambia el gerente de su local o el admin, desde la lista de ingredientes.

@@ -44,7 +44,7 @@ from app.domains.inventory.schemas import (
     OrderType,
     fold_text,
 )
-from app.domains.inventory.thresholds import configured_minimums, minimum_for
+from app.domains.inventory.thresholds import configured_minimums, delete_minimum, minimum_for, save_minimum
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
 
@@ -253,6 +253,37 @@ def create_ingredient(session: Session, data: IngredientCreate) -> IngredientRea
     session.refresh(ingredient)
     # Sin órdenes: total 0 y ningún local en `stock_by_location`.
     return _to_ingredient_read(ingredient, 0, {}, {}, None)
+
+
+# --- Mínimos por local (PR 5, D3 y D5) ---------------------------------------------------------
+
+
+def _ingredient_at(session: Session, ingredient_id: int, location_id: int) -> LocationStock:
+    """El stock y el mínimo del ingrediente en el local, tal como los devuelve `GET /products/{id}`."""
+    return get_ingredient(session, ingredient_id, location_id).stock_by_location[0]
+
+
+def set_minimum(
+    session: Session, ingredient_id: int, location_id: int, min_quantity: float, user_uuid: str
+) -> LocationStock:
+    """Fija el mínimo de un ingrediente en un local. 404 si el ingrediente no existe; 422 si el local
+    no está en el catálogo o es de otro país. Limpia la caché del inventario."""
+    ingredient = _existing_ingredient(session, ingredient_id)
+    _check_location(session, ingredient, location_id)
+    save_minimum(
+        session, ingredient_id=ingredient_id, location_id=location_id, min_quantity=min_quantity, user_uuid=user_uuid
+    )
+    invalidate_inventory()
+    return _ingredient_at(session, ingredient_id, location_id)
+
+
+def reset_minimum(session: Session, ingredient_id: int, location_id: int) -> LocationStock:
+    """Quita el mínimo configurado: vuelve a regir el de la unidad. Idempotente."""
+    ingredient = _existing_ingredient(session, ingredient_id)
+    _check_location(session, ingredient, location_id)
+    delete_minimum(session, ingredient_id=ingredient_id, location_id=location_id)
+    invalidate_inventory()
+    return _ingredient_at(session, ingredient_id, location_id)
 
 
 # --- Órdenes ---------------------------------------------------------------------------------

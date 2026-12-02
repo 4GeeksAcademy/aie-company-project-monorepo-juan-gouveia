@@ -93,9 +93,10 @@ def test_the_app_still_has_the_audited_operations(api):
     # Si cambia, hay que auditar la ruta nueva y añadirla a docs/serialization-audit.md.
     # 35 de la auditoría + POST /telemetry/events, GET /api/v1/locations, las tres de /reporting y las dos
     # de la cola de tareas: POST /telemetry/report (sustituye al GET) y GET /tasks/{task_id}, y
-    # GET /api/v1/inventory/price-alerts (alertas de precio, A1) (sección 11).
+    # GET /api/v1/inventory/price-alerts (alertas de precio, A1), y PUT y DELETE de
+    # /api/v1/inventory/products/{id}/minimums/{location_id} (mínimos por local, M1 y M2) (sección 11).
     operations, _ = openapi_operations(api)
-    assert len(operations) == 43
+    assert len(operations) == 45
 
 
 def test_every_json_response_is_a_named_model_except_the_named_exceptions(api):

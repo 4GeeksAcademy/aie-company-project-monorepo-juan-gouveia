@@ -1,7 +1,11 @@
 """Modelos Pydantic del usuario.
 
-`User` guarda solo credenciales, estado, rol y fecha de alta. El nombre visible y los datos de
+`User` guarda solo credenciales, estado, rol, local y fecha de alta. El nombre visible y los datos de
 contacto viven en `Profile`. El hash de la contraseña nunca sale en una respuesta (`UserPublic`).
+
+El local (`location_id`, PR 5, decisión D4; brecha B10 del plan de telemetría) va aquí, junto al rol,
+porque es un permiso y no un dato de contacto: gerentes y usuarios solo registran órdenes del
+inventario de su local, y sin local no registran ninguna. Lo asigna un admin.
 """
 
 from datetime import datetime
@@ -24,6 +28,13 @@ class Role(StrEnum):
 
 VALID_ROLES = [role.value for role in Role]
 MIN_PASSWORD_LENGTH = 8
+
+# Los 14 locales de Brasaland (catálogo `locations`). Es el mismo rango que el inventario.
+MIN_LOCATION_ID = 1
+MAX_LOCATION_ID = 14
+LocationId = Annotated[int, Field(ge=MIN_LOCATION_ID, le=MAX_LOCATION_ID, strict=True)]
+# Campos que pueden enviarse como null en PUT /users/{id}: null quita el local de la cuenta.
+NULLABLE_UPDATE_FIELDS = {"location_id"}
 
 
 def _strip(value: Any) -> Any:
@@ -64,7 +75,7 @@ class UserCreate(ProfileFields):
 class UserUpdate(BaseModel):
     """Entrada de PUT /users/{id}: solo cambian los campos enviados.
 
-    `role` e `is_active` solo los puede cambiar un admin; lo comprueba el router.
+    `role`, `is_active` y `location_id` solo los puede cambiar un admin; lo comprueba el router.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -73,12 +84,19 @@ class UserUpdate(BaseModel):
     password: Password | None = None
     role: Role | None = Field(default=None, description="Solo admin: " + ", ".join(VALID_ROLES))
     is_active: bool | None = Field(default=None, description="Solo admin")
+    location_id: LocationId | None = Field(
+        default=None, description="Solo admin: local de la cuenta (1–14); null para quitarlo"
+    )
 
     @model_validator(mode="after")
     def check_fields(self) -> "UserUpdate":
         if not self.model_fields_set:
-            raise ValueError("Envía al menos uno de estos campos: email, password, role, is_active.")
-        nulls = sorted(name for name in self.model_fields_set if getattr(self, name) is None)
+            raise ValueError("Envía al menos uno de estos campos: email, password, role, is_active, location_id.")
+        nulls = sorted(
+            name
+            for name in self.model_fields_set - NULLABLE_UPDATE_FIELDS
+            if getattr(self, name) is None
+        )
         if nulls:
             raise ValueError(f"Estos campos no pueden ser null: {', '.join(nulls)}.")
         return self
@@ -91,6 +109,9 @@ class UserPublic(BaseModel):
     email: str
     is_active: bool
     role: Role
+    location_id: int | None = Field(
+        default=None, description="Local de la cuenta (1–14); null si no tiene. Solo registra órdenes de ese local"
+    )
     created_at: datetime
 
 

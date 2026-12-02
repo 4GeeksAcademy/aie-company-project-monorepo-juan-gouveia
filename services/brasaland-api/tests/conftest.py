@@ -22,7 +22,7 @@ from app.domains.tasks.queue import TaskQueue
 from app.domains.users import service as user_service
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
-from app.domains.users.models import Role, UserCreate
+from app.domains.users.models import Role, UserCreate, UserUpdate
 from app.main import app
 from brasaland_pipelines.repository import metadata as reporting_metadata
 from brasaland_reporting.router import weekly_cache
@@ -179,10 +179,19 @@ def api():
 
 @pytest.fixture
 def make_user(auth_store):
-    """Crea un usuario y devuelve (usuario, cabeceras con su token). Por defecto, rol `user`."""
+    """Crea un usuario y devuelve (usuario, cabeceras con su token). Por defecto, rol `user` y sin local;
+    `location_id` le asigna uno (PR 5, D4)."""
 
-    def factory(email: str = "ana@brasaland.com", role: Role = Role.USER, password: str = "parrilla-segura", **profile):
+    def factory(
+        email: str = "ana@brasaland.com",
+        role: Role = Role.USER,
+        password: str = "parrilla-segura",
+        location_id: int | None = None,
+        **profile,
+    ):
         user, _ = user_service.create_user(auth_store, UserCreate(email=email, password=password, **profile), role=role)
+        if location_id is not None:
+            user = user_service.update_user(auth_store, user.id, UserUpdate(location_id=location_id))
         return user, {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
     return factory

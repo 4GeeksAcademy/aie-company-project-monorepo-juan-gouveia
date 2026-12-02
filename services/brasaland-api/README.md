@@ -16,7 +16,7 @@ Brasaland's central API, built with FastAPI and organized by domain as described
 - **Passwords (AUTH-03, branch `feature/password-reset`):** reset by email (Resend) and change while signed in. See [Password reset and change](#password-reset-and-change).
 - **Incident manager (branch `feature/incident-manager`):** creation, filtered list, detail, status changes and metrics. See [Centralized incident manager](#centralized-incident-manager).
 - **Telemetry (branches `feature/telemetry-capture` and `feature/telemetry-storage`):** `POST /telemetry/events` validates each event of the backoffice batches on its own, stores the valid ones in the Supabase `telemetry_events` table with a single INSERT per batch and answers `{"received", "stored", "rejected"}`. See [Telemetry receiver](#telemetry-receiver-post-telemetryevents).
-- **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 6 `suppliers` routes and the 7 `inventory` routes (the 6 of the briefing plus `GET /price-alerts`), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
+- **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 6 `suppliers` routes and the 9 `inventory` routes (the 6 of the briefing, `GET /price-alerts` and the `PUT` and `DELETE` of the minimums per location), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
 - **Storage:**
   - The latest incident analysis is kept in memory and is lost when the API restarts.
   - Suppliers and the manager's incidents are stored in a TinyDB file, `storage/brasaland-db.json`, which survives restarts. Each has its own table, and they share one lock per file. TinyDB is temporary until Postgres with an ORM exists.
@@ -39,6 +39,7 @@ uv sync --extra dev                                 # creates .venv and installs
 cp .env.example .env                                # and fill in SECRET_KEY and DATABASE_URL (see below)
 uv run seed                                         # loads the briefing suppliers (optional)
 uv run create-admin                                 # creates the first administrator (required by the inventory seed)
+uv run set-location ana@brasaland.com 3            # assigns an account its location (managers and users need one to record orders)
 uv run --env-file .env seed-inventory               # loads the briefing inventory into Supabase
 uv run --env-file .env uvicorn app.main:app --reload --port 8000
 ```
@@ -80,20 +81,24 @@ The API **does not start** if `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` or `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov and httpx
-uv run pytest          # all 926 tests
+uv run pytest          # all 1426 tests
 uv run pytest --cov    # with coverage of app/
 ```
 
-The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 926 tests break down as follows:
+The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1426 tests break down as follows:
 
 - **Authentication unit tests (147, `tests/auth/`, ticket AUTH-088):** the logic of the 15 `auth`, `users` and `profiles` endpoints and of the tokens, without HTTP: happy path, edge case and failure mode for each. On their own, they reach 88% coverage of authentication.
-- **Supplier and incident unit tests (101, `tests/suppliers/` and `tests/incidents/`, ticket API-042):** the logic of the 6 supplier endpoints and the 5 incident manager endpoints, without HTTP, with the three levels for each. On their own, they reach 84% coverage of both domains.
-- **Inventory (80, `tests/inventory/`, Milestone 5):** models (tables, FKs and unique SKU enforced by the database), schemas with the briefing values, the endpoints and the service without HTTP (calculated stock, 400 without writing, `user_uuid` of the authenticated user), the seed and the query count (no N+1). Together with the integration and SQL connection tests, the domain reaches 97% coverage.
-- **HTTP integration (334, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
-- **`core` (81):** configuration from the environment (the API doesn't start without a key or without `DATABASE_URL`), the SQL connection (per-request session and psycopg2 driver), password hashing and tokens, email sending, and error headers.
+- **Supplier and incident unit tests (106, `tests/suppliers/` and `tests/incidents/`, ticket API-042):** the logic of the 6 supplier endpoints and the 5 incident manager endpoints, without HTTP, with the three levels for each. On their own, they reach 84% coverage of both domains.
+- **Inventory (143, `tests/inventory/`, Milestone 5 and later):** models (tables, FKs and unique SKU enforced by the database), schemas with the briefing values, the endpoints and the service without HTTP (calculated stock, 400 without writing, `user_uuid` of the authenticated user), the seed and the query count (no N+1); and, from later tasks, the price alerts and the stock and minimums per location (PR 5). Together with the integration and SQL connection tests, the domain reaches 97% coverage.
+- **HTTP integration (530, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **`core` (118):** configuration from the environment (the API doesn't start without a key or without `DATABASE_URL`), the SQL connection (per-request session and psycopg2 driver), password hashing and tokens, email sending, and error headers.
 - **`incidents` (51, `tests/domains/`):** the CSV analyzer service and the incident manager (model with the exact values, and repository: lifecycle, filters, `/summary` and the seed without duplicates). The console script (`scripts/incident-report/`) also tests the CSV rules.
 - **`suppliers` (67, `tests/domains/`):** the model with the briefing values, the seeder and the repository (including writes from two processes).
-- **`users`, `profiles` and `auth` (65, `tests/domains/`):** models, repositories (including writes from another process), the user service and `uv run create-admin`.
+- **`users`, `profiles` and `auth` (82, `tests/domains/`):** models, repositories (including writes from another process), the user service, `uv run create-admin` and `uv run set-location`.
+- **Telemetry (129, `tests/telemetry/`):** the event catalogue generated from the schemas, the models, the per-event validation and storage of the receiver, and the technical report (period, analysis with Pandas and the task contract).
+- **Business reporting (23, `tests/reporting/`):** the `/reporting` endpoints (weekly KPIs, latest run and manual trigger), with Prefect simulated.
+- **Task queue (20, `tests/tasks/`):** `TaskQueue` without HTTP (deduplication and the states the router does not reach), with Redis and Celery simulated.
+- **Locations (10, `tests/locations/`):** migration 004 and `GET /api/v1/locations` (the 14 rows, the incident manager codes, the cache and the 503 without the table).
 
 Each test uses temporary TinyDB databases, a temporary SQLite database instead of Supabase (with foreign keys enabled) and its own configuration, so it never touches `storage/` or Supabase, nor depends on `.env`.
 
@@ -129,6 +134,7 @@ app/
     │   ├── service.py      # Create, get by ID or email, update, delete and authenticate
     │   ├── router.py       # /users endpoints
     │   ├── create_admin.py # `uv run create-admin`
+    │   ├── set_location.py # `uv run set-location <email> <1-14|ninguno>`
     │   ├── exceptions.py   # DuplicateEmailError
     │   └── dependencies.py # Storage injection
     ├── profiles/
@@ -374,6 +380,20 @@ PR 5 (gap B3 of the telemetry plan). The briefing's stock-out KPI counts the tim
 - **Negative stock from before:** while the rule compared with the total, an exit could use another location's stock. Those orders stay as they are, and `stock_by_location` shows the negative value.
 - **Migration:** only [`migrations/008_stock_thresholds.sql`](./migrations/008_stock_thresholds.sql) creates the table, with its foreign keys to `ingredients` and `locations` and RLS like 004; the model has its own registry and `init_db` does not create it. **Run it in the Supabase SQL Editor before starting the API with this code:** without the table, `GET /products` and exits answer 503 `stock_thresholds_unavailable` and the log (`api.inventory`) asks for the migration. It is idempotent.
 - **Queries:** the list is three queries (four with `location_id`): the total, the stock per location and the configured minimums, whatever the number of ingredients and orders.
+- **Changing a minimum:** `PUT /api/v1/inventory/products/{id}/minimums/{location_id}` with `{"min_quantity": 60}` (> 0, in the ingredient's unit) sets it; `DELETE` on the same route removes it, so the unit's applies again (if there was none, nothing changes). Both answer 200 with that location's `LocationStock` and clear the inventory cache. The row keeps who changed it last (`updated_by`), which no response returns. 404 if the ingredient does not exist; 422 if the location is out of range or from another country.
+
+### Who can move the stock of a location
+
+PR 5, decisions D4 and D5 (gap B10 of the telemetry plan). The check runs before reading the database, so a 403 says nothing about the ingredient or the stock.
+
+| Action | `admin` | `manager` | `user` |
+|---|---|---|---|
+| Record an entry or an exit (`POST /orders/inbound`, `/orders/outbound`) | Any location | Only their own | Only their own |
+| Set or remove a minimum (`PUT`/`DELETE /products/{id}/minimums/{location_id}`) | Any location | Only their own | Never (403 `forbidden`) |
+| Read products, orders and stock | Yes | Yes | Yes |
+
+- **Another location:** 403 `location_not_allowed`, with the error on `location_id`: "Tu cuenta solo puede trabajar con el local 2."
+- **No location assigned:** 403 `location_not_assigned`, which asks the person to request one from an administrator. Sign-up is open, so a new account cannot move stock until an admin gives it a location.
 
 ### Queries without N+1
 
@@ -449,11 +469,11 @@ No route that exposes or changes sensitive data may respond without a valid sess
 | Endpoint | Access | Success | Errors |
 |---|---|---|---|
 | `POST /api/v1/auth/login` | Public | 200 `{access_token, token_type: "bearer"}` | 401 `invalid_credentials`, 403 `inactive_user`, 415, 422 |
-| `GET /api/v1/auth/me` | Token | 200 with `id`, `email`, `role` and `profile` (`name`, `phone`, `address`, or `null`) | 401, 403 |
+| `GET /api/v1/auth/me` | Token | 200 with `id`, `email`, `role`, `location_id` (or `null`) and `profile` (`name`, `phone`, `address`, or `null`) | 401, 403 |
 | `POST /api/v1/users` | Public (sign-up) | 201 `{id, message}`: no email, credentials or profile | 409 `duplicate_email`, 422 (also if `role` is sent) |
 | `GET /api/v1/users` | Admin only | 200 with the list | 401, 403 |
 | `GET /api/v1/users/{id}` | Own account or admin | 200 | 401, 403, 404 `user_not_found` |
-| `PUT /api/v1/users/{id}` | Own account or admin. `role` and `is_active`, admin only | 200 | 401, 403, 404, 409, 422 |
+| `PUT /api/v1/users/{id}` | Own account or admin. `role`, `is_active` and `location_id` (1–14, or `null` to remove it), admin only | 200 | 401, 403, 404, 409, 422 |
 | `DELETE /api/v1/users/{id}` | Own account or admin | 200 with the deleted user (also deletes their profile) | 401, 403, 404 |
 | `GET /api/v1/profiles/me` | Token | 200 `{name, phone, address}` | 401, 404 `profile_not_found` |
 | `PUT /api/v1/profiles/me` | Token (own profile only) | 200 `{name, phone, address}` | 401, 404, 422 |
@@ -464,6 +484,7 @@ No route that exposes or changes sensitive data may respond without a valid sess
 - **`PUT`:** changes only the fields sent. In profiles, `null` clears a field.
 - **403 between users:** a non-admin user gets 403 when accessing another account, whether or not that ID exists, so that existing IDs are not revealed.
 - **First administrator:** `uv run create-admin` asks for the email and the password (without showing it) and creates the admin. If the email already exists, it makes that user an admin and reactivates them without changing their password. After that, an admin changes roles with `PUT /users/{id}`.
+- **Location of each account** (PR 5, gap B10 of the telemetry plan): `location_id` (1–14) sits next to the role because it is a permission. Managers and users only record inventory orders for their own location, and without one they record none; a new account has none. An admin assigns it with `PUT /users/{id}` (`{"location_id": 3}`, or `null` to remove it) or from the console with `uv run set-location ana@brasaland.com 3` (`ninguno` removes it). It does not change the role or the password. See [Who can move the stock of a location](#who-can-move-the-stock-of-a-location).
 
 ### Password reset and change
 
@@ -656,7 +677,7 @@ The incident file type is validated by extension, not by `Content-Type`, because
 
 ### Console commands
 
-`uv run seed`, `uv run create-admin` and `uv run seed-inventory` write the result to `stdout` and errors to `stderr`, without a traceback, and exit with code 0 on success and 1 on failure (`create-admin` exits with 130 when cancelled with Ctrl+C). The first two detect a database that cannot be opened, is not valid JSON (it is left untouched) or cannot be written. `seed-inventory` detects a missing administrator or `DATABASE_URL` and Supabase connection failures; for the latter it only shows the error type, because the driver message may include the connection host or user.
+`uv run seed`, `uv run create-admin`, `uv run set-location` and `uv run seed-inventory` write the result to `stdout` and errors to `stderr`, without a traceback, and exit with code 0 on success and 1 on failure (`create-admin` exits with 130 when cancelled with Ctrl+C). The first two detect a database that cannot be opened, is not valid JSON (it is left untouched) or cannot be written. `seed-inventory` detects a missing administrator or `DATABASE_URL` and Supabase connection failures; for the latter it only shows the error type, because the driver message may include the connection host or user.
 
 Both show the absolute path of the database they use, on purpose: only the person operating the server sees it, in their own console, and since `BRASALAND_DB_PATH` and `AUTH_DB_PATH` can point anywhere, it is how they confirm which file was changed. The API never returns that path to a client.
 

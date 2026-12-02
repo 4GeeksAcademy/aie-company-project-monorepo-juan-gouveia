@@ -31,7 +31,7 @@ FORBIDDEN = {403: {"description": "No es tu cuenta y no eres admin, o la cuenta 
 NOT_FOUND = {404: {"description": "No existe ningún usuario con ese ID (`user_not_found`)"}}
 CONFLICT = {409: {"description": "Ya existe un usuario con ese email (`duplicate_email`)"}}
 INVALID = {422: {"description": "Entrada inválida (`invalid_request`, con `details` por campo)"}}
-ADMIN_ONLY_FIELDS = {"role", "is_active"}
+ADMIN_ONLY_FIELDS = {"role", "is_active", "location_id"}
 
 
 def duplicate_email(error: DuplicateEmailError) -> ApiError:
@@ -89,10 +89,11 @@ def update_user(
     current: User = Depends(get_current_user),
     store: AuthStore = Depends(get_auth_store),
 ) -> UserPublic:
-    """Actualiza las credenciales enviadas (`email`, `password`). `role` e `is_active`, solo un admin."""
+    """Actualiza las credenciales enviadas (`email`, `password`). `role`, `is_active` y `location_id`
+    (el local de la cuenta; null lo quita), solo un admin."""
     ensure_self_or_admin(current, user_id)
     if ADMIN_ONLY_FIELDS & data.model_fields_set and current.role != Role.ADMIN:
-        raise forbidden("Solo un administrador puede cambiar role o is_active.")
+        raise forbidden("Solo un administrador puede cambiar role, is_active o location_id.")
     try:
         user = service.update_user(store, user_id, data)
     except DuplicateEmailError as error:

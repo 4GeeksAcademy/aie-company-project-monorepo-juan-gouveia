@@ -18,7 +18,8 @@ BASE = "/api/v1/inventory"
 
 @pytest.fixture
 def headers(make_user):
-    _, user_headers = make_user("operaciones@brasaland.com", role=Role.MANAGER)
+    # Un admin registra órdenes en cualquier local (PR 5, D4); los permisos por local van aparte.
+    _, user_headers = make_user("operaciones@brasaland.com", role=Role.ADMIN)
     return user_headers
 
 

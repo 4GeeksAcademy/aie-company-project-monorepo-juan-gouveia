@@ -82,6 +82,35 @@ def unavailable(error: SQLAlchemyError) -> ApiError:
     return ApiError(503, "stock_thresholds_unavailable", "No se pudieron cargar los mínimos de stock. Vuelve a intentarlo.")
 
 
+def save_minimum(session: Session, *, ingredient_id: int, location_id: int, min_quantity: float, user_uuid: str) -> None:
+    """Fija el mínimo de un ingrediente en un local (lo crea o lo cambia) y confirma la transacción."""
+    try:
+        row = session.get(StockThreshold, (ingredient_id, location_id))
+        if row is None:
+            row = StockThreshold(ingredient_id=ingredient_id, location_id=location_id, min_quantity=min_quantity, updated_by=user_uuid)
+        else:
+            row.min_quantity = min_quantity
+            row.updated_at = utc_now()
+            row.updated_by = user_uuid
+        session.add(row)
+        session.commit()
+    except SQLAlchemyError as error:
+        session.rollback()
+        raise unavailable(error) from error
+
+
+def delete_minimum(session: Session, *, ingredient_id: int, location_id: int) -> None:
+    """Quita el mínimo configurado (vuelve a regir el de la unidad). Sin fila, no hace nada."""
+    try:
+        row = session.get(StockThreshold, (ingredient_id, location_id))
+        if row is not None:
+            session.delete(row)
+            session.commit()
+    except SQLAlchemyError as error:
+        session.rollback()
+        raise unavailable(error) from error
+
+
 def configured_minimums(
     session: Session, *, ingredient_id: int | None = None, location_id: int | None = None
 ) -> dict[tuple[int, int], float]:

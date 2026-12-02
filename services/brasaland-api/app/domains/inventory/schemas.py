@@ -122,6 +122,14 @@ class IngredientRead(BaseModel):
     )
 
 
+class MinimumUpdate(BaseModel):
+    """Entrada de PUT /inventory/products/{id}/minimums/{location_id}: el mínimo de ese local (PR 5, D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_quantity: Quantity = Field(description="Mínimo de stock en ese local, en la unidad del ingrediente (> 0)")
+
+
 class LocationStock(BaseModel):
     """Stock de un ingrediente en un local y su mínimo (PR 5, D1 y D3).
 

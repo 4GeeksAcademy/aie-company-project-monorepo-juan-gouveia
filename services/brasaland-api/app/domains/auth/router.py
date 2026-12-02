@@ -129,10 +129,14 @@ async def login(request: Request, store: AuthStore = Depends(get_auth_store)) ->
     responses={401: {"description": "Falta el token o no es válido"}, 403: {"description": "Cuenta desactivada"}},
 )
 def read_me(user: User = Depends(get_current_user), store: AuthStore = Depends(get_auth_store)) -> CurrentUser:
-    """Email y rol del usuario autenticado, con su perfil vinculado (nombre y datos de contacto)."""
+    """Email, rol y local del usuario autenticado, con su perfil vinculado (nombre y datos de contacto)."""
     profile = store.profiles.get_by_user_id(user.id)
     return CurrentUser(
-        id=user.id, email=user.email, role=user.role, profile=profile.to_read() if profile is not None else None
+        id=user.id,
+        email=user.email,
+        role=user.role,
+        location_id=user.location_id,
+        profile=profile.to_read() if profile is not None else None,
     )
 
 

@@ -16,7 +16,7 @@ API central de Brasaland, hecha con FastAPI y organizada por dominios según [`d
 - **Contraseñas (AUTH-03, rama `feature/password-reset`):** restablecimiento por correo (Resend) y cambio con la sesión iniciada. Ver [Restablecimiento y cambio de contraseña](#restablecimiento-y-cambio-de-contraseña).
 - **Gestor de incidencias (rama `feature/incident-manager`):** alta, listado con filtros, detalle, cambio de estado y métricas. Ver [Gestor de incidencias centralizado](#gestor-de-incidencias-centralizado).
 - **Telemetría (ramas `feature/telemetry-capture` y `feature/telemetry-storage`):** `POST /telemetry/events` valida cada evento de los lotes del backoffice por separado, guarda los válidos en la tabla `telemetry_events` de Supabase con un solo INSERT por lote y responde `{"received", "stored", "rejected"}`. Ver [Receptor de telemetría](#receptor-de-telemetría-post-telemetryevents).
-- **Rutas protegidas (AUTH-01):** todas las rutas exigen un token válido salvo `POST /auth/login`, `POST /users` (registro), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (las tres de AUTH-03), `GET /health` y `POST /telemetry/events` (receptor de telemetría). Eso incluye las 7 de `incidents` (2 del analizador y 5 del gestor) las 6 de `suppliers` y las 7 de `inventory` (las 6 del briefing más `GET /price-alerts`), que se protegen al registrar sus routers en `main.py`. Una prueba recorre el esquema OpenAPI y falla si una ruta nueva queda sin proteger por olvido.
+- **Rutas protegidas (AUTH-01):** todas las rutas exigen un token válido salvo `POST /auth/login`, `POST /users` (registro), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (las tres de AUTH-03), `GET /health` y `POST /telemetry/events` (receptor de telemetría). Eso incluye las 7 de `incidents` (2 del analizador y 5 del gestor) las 6 de `suppliers` y las 9 de `inventory` (las 6 del briefing, `GET /price-alerts` y el `PUT` y el `DELETE` de los mínimos por local), que se protegen al registrar sus routers en `main.py`. Una prueba recorre el esquema OpenAPI y falla si una ruta nueva queda sin proteger por olvido.
 - **Almacenamiento:**
   - El último análisis de incidentes se guarda en memoria y se pierde al reiniciar la API.
   - Los proveedores y las incidencias del gestor se guardan en un archivo TinyDB, `storage/brasaland-db.json`, que se conserva entre reinicios. Cada uno tiene su tabla, y comparten un bloqueo por archivo. TinyDB es provisional hasta que exista Postgres con ORM.
@@ -39,6 +39,7 @@ uv sync --extra dev                                 # crea .venv e instala lo fi
 cp .env.example .env                                # y rellena SECRET_KEY y DATABASE_URL (ver abajo)
 uv run seed                                         # carga los proveedores del briefing (opcional)
 uv run create-admin                                 # crea el primer administrador (necesario para la semilla del inventario)
+uv run set-location ana@brasaland.com 3            # asigna su local a una cuenta (gerentes y usuarios lo necesitan para registrar órdenes)
 uv run --env-file .env seed-inventory               # carga en Supabase el inventario del briefing
 uv run --env-file .env uvicorn app.main:app --reload --port 8000
 ```
@@ -80,20 +81,24 @@ La API **no arranca** si falta `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` o `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov y httpx
-uv run pytest          # las 926 pruebas
+uv run pytest          # las 1426 pruebas
 uv run pytest --cov    # con cobertura de app/
 ```
 
-El plan de pruebas, las suites, los comandos por suite, la cobertura y los bugs encontrados están en [TESTING.es.md](./TESTING.es.md). Las 926 pruebas se reparten así:
+El plan de pruebas, las suites, los comandos por suite, la cobertura y los bugs encontrados están en [TESTING.es.md](./TESTING.es.md). Las 1426 pruebas se reparten así:
 
 - **Unitarias de autenticación (147, `tests/auth/`, ticket AUTH-088):** la lógica de los 15 endpoints de `auth`, `users` y `profiles` y de los tokens, sin HTTP: camino feliz, caso límite y modo de fallo de cada uno. Con ellas solas, la cobertura de autenticación es del 88 %.
-- **Unitarias de proveedores e incidencias (101, `tests/suppliers/` y `tests/incidents/`, ticket API-042):** la lógica de los 6 endpoints de proveedores y los 5 del gestor de incidencias, sin HTTP, con los tres niveles de cada uno. Con ellas solas, la cobertura de los dos dominios es del 84 %.
-- **Inventario (80, `tests/inventory/`, Hito 5):** modelos (tablas, FK y SKU único aplicados por la base), schemas con los valores del briefing, los endpoints y el servicio sin HTTP (stock calculado, 400 sin escritura, `user_uuid` del usuario autenticado), la semilla y el recuento de consultas (sin N+1). Con las de integración y las de la conexión SQL, la cobertura del dominio es del 97 %.
-- **Integración HTTP (334, `tests/integration/`, marker `integration`):** el contrato con el backoffice. Cada endpoint de autenticación, de proveedores, de incidencias y de inventario a través de HTTP (login en JSON y en formulario, subida del CSV, códigos de estado, formato de error y cabeceras), y las 13 rutas de `incidents` y `suppliers`, que responden 401 sin token, con un token mal formado, sin firma, caducado o firmado con otra clave. Ninguna ruta queda abierta salvo las públicas declaradas. La guarda de serialización (`test_response_models.py`) exige que toda respuesta JSON sea un modelo con nombre (salvo la exportación CSV), que ninguna respuesta lleve contraseñas, hashes ni tokens de restablecimiento, y que los flujos de auth no devuelvan el email salvo `GET /auth/me` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
-- **`core` (81):** la configuración desde el entorno (la API no arranca sin clave ni sin `DATABASE_URL`), la conexión SQL (sesión por petición y driver psycopg2), el hash de contraseñas y los tokens, el envío de correo y las cabeceras de los errores.
+- **Unitarias de proveedores e incidencias (106, `tests/suppliers/` y `tests/incidents/`, ticket API-042):** la lógica de los 6 endpoints de proveedores y los 5 del gestor de incidencias, sin HTTP, con los tres niveles de cada uno. Con ellas solas, la cobertura de los dos dominios es del 84 %.
+- **Inventario (143, `tests/inventory/`, Hito 5 y posteriores):** modelos (tablas, FK y SKU único aplicados por la base), schemas con los valores del briefing, los endpoints y el servicio sin HTTP (stock calculado, 400 sin escritura, `user_uuid` del usuario autenticado), la semilla y el recuento de consultas (sin N+1); y, de tareas posteriores, las alertas de precio y el stock y los mínimos por local (PR 5). Con las de integración y las de la conexión SQL, la cobertura del dominio es del 97 %.
+- **Integración HTTP (530, `tests/integration/`, marker `integration`):** el contrato con el backoffice. Cada endpoint de autenticación, de proveedores, de incidencias y de inventario a través de HTTP (login en JSON y en formulario, subida del CSV, códigos de estado, formato de error y cabeceras), y las 13 rutas de `incidents` y `suppliers`, que responden 401 sin token, con un token mal formado, sin firma, caducado o firmado con otra clave. Ninguna ruta queda abierta salvo las públicas declaradas. La guarda de serialización (`test_response_models.py`) exige que toda respuesta JSON sea un modelo con nombre (salvo la exportación CSV), que ninguna respuesta lleve contraseñas, hashes ni tokens de restablecimiento, y que los flujos de auth no devuelvan el email salvo `GET /auth/me` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **`core` (118):** la configuración desde el entorno (la API no arranca sin clave ni sin `DATABASE_URL`), la conexión SQL (sesión por petición y driver psycopg2), el hash de contraseñas y los tokens, el envío de correo y las cabeceras de los errores.
 - **`incidents` (51, `tests/domains/`):** el servicio del analizador del CSV y el gestor de incidencias (modelo con los valores exactos y repositorio: ciclo de vida, filtros, `/summary` y el seed sin duplicados). Las reglas del CSV también las prueba el script de consola (`scripts/incident-report/`).
 - **`suppliers` (67, `tests/domains/`):** el modelo con los valores del briefing, el seeder y el repositorio (incluida la escritura desde dos procesos).
-- **`users`, `profiles` y `auth` (65, `tests/domains/`):** modelos, repositorios (incluida la escritura desde otro proceso), el servicio de usuarios y `uv run create-admin`.
+- **`users`, `profiles` y `auth` (82, `tests/domains/`):** modelos, repositorios (incluida la escritura desde otro proceso), el servicio de usuarios, `uv run create-admin` y `uv run set-location`.
+- **Telemetría (129, `tests/telemetry/`):** el catálogo de eventos generado desde los esquemas, los modelos, la validación por evento y el guardado del receptor, y el informe técnico (periodo, análisis con Pandas y contrato de la tarea).
+- **Reporte de negocio (23, `tests/reporting/`):** los endpoints de `/reporting` (KPIs semanales, última corrida y disparo manual), con Prefect simulado.
+- **Cola de tareas (20, `tests/tasks/`):** `TaskQueue` sin HTTP (deduplicación y los estados que el router no alcanza), con Redis y Celery simulados.
+- **Locales (10, `tests/locations/`):** la migración 004 y `GET /api/v1/locations` (las 14 filas, los códigos del gestor de incidencias, la caché y el 503 sin la tabla).
 
 Cada prueba usa bases TinyDB temporales, un SQLite temporal en lugar de Supabase (con las claves foráneas activadas) y su propia configuración, así que no toca `storage/` ni Supabase, ni depende del `.env`.
 
@@ -129,6 +134,7 @@ app/
     │   ├── service.py      # Crear, obtener por ID o email, actualizar, eliminar y autenticar
     │   ├── router.py       # Endpoints de /users
     │   ├── create_admin.py # `uv run create-admin`
+    │   ├── set_location.py # `uv run set-location <email> <1-14|ninguno>`
     │   ├── exceptions.py   # DuplicateEmailError
     │   └── dependencies.py # Inyección del almacenamiento
     ├── profiles/
@@ -374,6 +380,20 @@ PR 5 (brecha B3 del plan de telemetría). El KPI de quiebres de stock del briefi
 - **Stock negativo de antes:** mientras la regla comparaba con el total, una salida podía usar el stock de otro local. Esas órdenes se quedan como están, y `stock_by_location` muestra el valor negativo.
 - **Migración:** solo [`migrations/008_stock_thresholds.sql`](./migrations/008_stock_thresholds.sql) crea la tabla, con sus claves foráneas a `ingredients` y `locations` y RLS como la 004; el modelo tiene un registro propio e `init_db` no la crea. **Hay que ejecutarla en el SQL Editor de Supabase antes de arrancar la API con este código:** sin la tabla, `GET /products` y las salidas responden 503 `stock_thresholds_unavailable` y el log (`api.inventory`) pide la migración. Es idempotente.
 - **Consultas:** el listado son tres consultas (cuatro con `location_id`): el total, el stock por local y los mínimos configurados, haya los ingredientes y las órdenes que haya.
+- **Cambiar un mínimo:** `PUT /api/v1/inventory/products/{id}/minimums/{location_id}` con `{"min_quantity": 60}` (> 0, en la unidad del ingrediente) lo fija; `DELETE` sobre la misma ruta lo quita y vuelve a regir el de la unidad (si no había ninguno, no cambia nada). Las dos responden 200 con el `LocationStock` de ese local y limpian la caché del inventario. La fila guarda quién lo cambió por última vez (`updated_by`), que ninguna respuesta devuelve. 404 si el ingrediente no existe; 422 si el local está fuera de rango o es de otro país.
+
+### Quién puede mover el stock de un local
+
+PR 5, decisiones D4 y D5 (brecha B10 del plan de telemetría). Se comprueba antes de leer la base, así que un 403 no dice nada del ingrediente ni del stock.
+
+| Acción | `admin` | `manager` | `user` |
+|---|---|---|---|
+| Registrar una entrada o una salida (`POST /orders/inbound`, `/orders/outbound`) | Cualquier local | Solo el suyo | Solo el suyo |
+| Fijar o quitar un mínimo (`PUT`/`DELETE /products/{id}/minimums/{location_id}`) | Cualquier local | Solo el suyo | Nunca (403 `forbidden`) |
+| Leer productos, órdenes y stock | Sí | Sí | Sí |
+
+- **Otro local:** 403 `location_not_allowed`, con el error en `location_id`: "Tu cuenta solo puede trabajar con el local 2."
+- **Sin local asignado:** 403 `location_not_assigned`, que pide solicitarlo a un administrador. El registro es abierto, así que una cuenta nueva no mueve stock hasta que un admin le da un local.
 
 ### Consultas sin N+1
 
@@ -449,11 +469,11 @@ Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesi
 | Endpoint | Acceso | Éxito | Errores |
 |---|---|---|---|
 | `POST /api/v1/auth/login` | Público | 200 `{access_token, token_type: "bearer"}` | 401 `invalid_credentials`, 403 `inactive_user`, 415, 422 |
-| `GET /api/v1/auth/me` | Token | 200 con `id`, `email`, `role` y `profile` (`name`, `phone`, `address`, o `null`) | 401, 403 |
+| `GET /api/v1/auth/me` | Token | 200 con `id`, `email`, `role`, `location_id` (o `null`) y `profile` (`name`, `phone`, `address`, o `null`) | 401, 403 |
 | `POST /api/v1/users` | Público (registro) | 201 `{id, message}`: sin email, credenciales ni perfil | 409 `duplicate_email`, 422 (también si se envía `role`) |
 | `GET /api/v1/users` | Solo admin | 200 con la lista | 401, 403 |
 | `GET /api/v1/users/{id}` | La propia cuenta o admin | 200 | 401, 403, 404 `user_not_found` |
-| `PUT /api/v1/users/{id}` | La propia cuenta o admin. `role` e `is_active`, solo admin | 200 | 401, 403, 404, 409, 422 |
+| `PUT /api/v1/users/{id}` | La propia cuenta o admin. `role`, `is_active` y `location_id` (1–14, o `null` para quitarlo), solo admin | 200 | 401, 403, 404, 409, 422 |
 | `DELETE /api/v1/users/{id}` | La propia cuenta o admin | 200 con el usuario eliminado (también borra su perfil) | 401, 403, 404 |
 | `GET /api/v1/profiles/me` | Token | 200 `{name, phone, address}` | 401, 404 `profile_not_found` |
 | `PUT /api/v1/profiles/me` | Token (solo el propio perfil) | 200 `{name, phone, address}` | 401, 404, 422 |
@@ -464,6 +484,7 @@ Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesi
 - **`PUT`:** cambia solo los campos enviados. En los perfiles, `null` vacía un campo.
 - **403 entre usuarios:** un usuario que no es admin recibe 403 al acceder a otra cuenta, exista o no ese ID, para no revelar qué IDs existen.
 - **Primer administrador:** `uv run create-admin` pide el email y la contraseña (sin mostrarla) y crea el admin. Si el email ya existe, lo hace admin y lo reactiva sin cambiar su contraseña. Después, un admin cambia roles con `PUT /users/{id}`.
+- **Local de cada cuenta** (PR 5, brecha B10 del plan de telemetría): `location_id` (1–14) va junto al rol porque es un permiso. Gerentes y usuarios solo registran órdenes del inventario de su local, y sin local no registran ninguna; una cuenta nueva no tiene. Lo asigna un admin con `PUT /users/{id}` (`{"location_id": 3}`, o `null` para quitarlo) o desde la consola con `uv run set-location ana@brasaland.com 3` (`ninguno` lo quita). No cambia el rol ni la contraseña. Ver [Quién puede mover el stock de un local](#quién-puede-mover-el-stock-de-un-local).
 
 ### Restablecimiento y cambio de contraseña
 
@@ -656,7 +677,7 @@ Ejemplo de 422:
 
 ### Comandos de consola
 
-`uv run seed`, `uv run create-admin` y `uv run seed-inventory` escriben el resultado en `stdout` y los errores en `stderr`, sin traceback, y terminan con código 0 si todo va bien y 1 si falla (`create-admin` termina con 130 si se cancela con Ctrl+C). Los dos primeros detectan una base de datos que no se puede abrir, que no es un JSON válido (no se modifica) o que no se puede escribir. `seed-inventory` detecta que falta un administrador o `DATABASE_URL` y los fallos de conexión con Supabase; de estos solo muestra el tipo de error, porque el mensaje del driver puede incluir el host o el usuario de la conexión.
+`uv run seed`, `uv run create-admin`, `uv run set-location` y `uv run seed-inventory` escriben el resultado en `stdout` y los errores en `stderr`, sin traceback, y terminan con código 0 si todo va bien y 1 si falla (`create-admin` termina con 130 si se cancela con Ctrl+C). Los dos primeros detectan una base de datos que no se puede abrir, que no es un JSON válido (no se modifica) o que no se puede escribir. `seed-inventory` detecta que falta un administrador o `DATABASE_URL` y los fallos de conexión con Supabase; de estos solo muestra el tipo de error, porque el mensaje del driver puede incluir el host o el usuario de la conexión.
 
 Los dos muestran la ruta absoluta de la base de datos que usan, a propósito: solo la ve quien opera el servidor, en su propia consola, y como `BRASALAND_DB_PATH` y `AUTH_DB_PATH` pueden apuntar a cualquier sitio, es la forma de confirmar qué archivo se modificó. La API nunca devuelve esa ruta a un cliente.
 
