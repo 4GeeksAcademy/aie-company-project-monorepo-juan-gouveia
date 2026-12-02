@@ -1,4 +1,4 @@
-import { ApiError, apiJson, apiJsonWithRequestId, jsonBody } from "@/lib/api-client";
+import { ApiError, apiJson, apiJsonWithRequestId, apiJsonWithTotal, jsonBody } from "@/lib/api-client";
 import { track } from "@/lib/telemetry";
 import {
   inboundOrderProperties,
@@ -16,6 +16,8 @@ import type {
   IngredientEntryInput,
   IngredientExit,
   IngredientExitInput,
+  OrdersPage,
+  OrdersQuery,
   OrdersResponse,
 } from "@/types/inventory";
 import type { Location } from "@/types/locations";
@@ -71,7 +73,7 @@ export function getIngredient(id: number): Promise<Ingredient> {
 
 // POST /inventory/orders/inbound: registra una entrega de proveedor. 201 con la entrada creada.
 // Telemetría: `inbound_order_created` y, si el coste se desvía del histórico,
-// `ingredient_price_variance_detected` (lo calcula con GET /inventory/orders, sin esperar).
+// `ingredient_price_variance_detected` (lo calcula con las entradas del ingrediente, sin esperar).
 export async function createEntry(input: IngredientEntryInput, telemetry?: EntryTelemetryContext): Promise<IngredientEntry> {
   const { data: entry, requestId } = await apiJsonWithRequestId<IngredientEntry>(`${INVENTORY_PATH}/orders/inbound`, {
     fallback: "no se pudo registrar la entrada",
@@ -83,7 +85,7 @@ export async function createEntry(input: IngredientEntryInput, telemetry?: Entry
       withRequestId(requestId, () => track("inbound_order_created", inboundOrderProperties(entry, ingredient, location, supplierId)))
     );
     quietly(async () => {
-      const { inbound } = await listOrders();
+      const inbound = await listIngredientEntries(ingredient.id);
       const variance = priceVarianceProperties(entry, ingredient, location, supplierId, inbound);
       if (variance) withRequestId(requestId, () => track("ingredient_price_variance_detected", variance));
     });
@@ -95,7 +97,7 @@ export async function createEntry(input: IngredientEntryInput, telemetry?: Entry
 // dejaría el stock en negativo (la API no escribe nada).
 // Telemetría: `outbound_order_created` (consumo) o `stock_waste_registered` (merma) y, si la salida
 // hace cruzar el mínimo, `stock_threshold_triggered`. El stock resultante se pide a la API y, en una
-// merma, también el historial de órdenes para su `unit_cost`, a la vez. Si la API la rechaza por
+// merma, también las entradas del ingrediente para su `unit_cost`, a la vez. Si la API la rechaza por
 // falta de stock, `outbound_order_rejected` con el stock disponible en ese momento.
 export async function createExit(input: IngredientExitInput, telemetry?: ExitTelemetryContext): Promise<IngredientExit> {
   let result: { data: IngredientExit; requestId: string };
@@ -122,12 +124,12 @@ export async function createExit(input: IngredientExitInput, telemetry?: ExitTel
     quietly(async () => {
       // Sin el stock resultante se emite la salida igualmente, sin `stock_after` ni umbral; sin el
       // historial, la merma va sin `unit_cost`.
-      const [stock, orders] = await Promise.allSettled([
+      const [stock, entries] = await Promise.allSettled([
         getIngredient(ingredient.id),
-        exit.reason === "waste" ? listOrders() : Promise.resolve(null),
+        exit.reason === "waste" ? listIngredientEntries(ingredient.id) : Promise.resolve(null),
       ]);
       const stockAfter = stock.status === "fulfilled" ? stock.value.current_stock : undefined;
-      const wasteCost = orders.status === "fulfilled" && orders.value ? wasteUnitCost(exit, orders.value.inbound) : undefined;
+      const wasteCost = entries.status === "fulfilled" && entries.value ? wasteUnitCost(exit, entries.value) : undefined;
       withRequestId(requestId, () => {
         const { eventType, properties } = outboundOrderEvent(exit, ingredient, location, stockAfter, wasteCost);
         track(eventType, properties);
@@ -149,7 +151,29 @@ export function attemptDirectStockEdit(ingredientId: number, currentStock: numbe
   });
 }
 
-// GET /inventory/orders: entradas y salidas con los datos de su ingrediente y su user_uuid.
-export function listOrders(): Promise<OrdersResponse> {
-  return apiJson(`${INVENTORY_PATH}/orders`, { fallback: "no se pudieron cargar las órdenes" });
+// Órdenes por página que pide el historial ("Mostrar más" pide las siguientes).
+export const ORDERS_PAGE_SIZE = 50;
+
+// GET /inventory/orders: entradas y salidas con los datos de su ingrediente y su user_uuid, con los
+// filtros y la página pedidos (los que faltan no se envían; sin `limit`, todas). El total que cumple
+// los filtros llega en X-Total-Count; si faltara, se toma lo recibido como el final de la lista.
+export async function listOrders(query: OrdersQuery = {}): Promise<OrdersPage> {
+  const params = new URLSearchParams();
+  if (query.type) params.set("type", query.type);
+  const text = query.q?.trim();
+  if (text) params.set("q", text);
+  if (query.ingredientId !== undefined) params.set("ingredient_id", String(query.ingredientId));
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.offset) params.set("offset", String(query.offset));
+  const search = params.toString();
+  const { data, total } = await apiJsonWithTotal<OrdersResponse>(`${INVENTORY_PATH}/orders${search ? `?${search}` : ""}`, {
+    fallback: "no se pudieron cargar las órdenes",
+  });
+  return { orders: data, total: total ?? (query.offset ?? 0) + data.inbound.length + data.outbound.length };
+}
+
+// Todas las entradas de un ingrediente (GET /inventory/orders?ingredient_id=X&type=inbound): el
+// histórico de costes que usa la telemetría, sin descargar el historial entero.
+export async function listIngredientEntries(ingredientId: number): Promise<IngredientEntry[]> {
+  return (await listOrders({ ingredientId, type: "inbound" })).orders.inbound;
 }

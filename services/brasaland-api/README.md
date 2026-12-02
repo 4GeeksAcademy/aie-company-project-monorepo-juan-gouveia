@@ -235,7 +235,7 @@ Incident registration and tracking from the backoffice (branch `feature/incident
 | Method and route | Response | Errors |
 |---|---|---|
 | `POST /api/v1/incidents` | 201 with the incident | 400 `invalid_request` (with `details`) |
-| `GET /api/v1/incidents` | 200 with the list, newest first. Each row (`IncidentListItem`) has every field except `updated_at`, which only the detail returns. Optional `status`, `origin`, `branch` and `category` filters, which can be combined | 400 if a filter is not valid |
+| `GET /api/v1/incidents` | 200 with the list, newest first. Each row (`IncidentListItem`) has every field except `updated_at`, which only the detail returns. Optional `status`, `origin`, `branch` and `category` filters, which can be combined. Optional pagination: `limit` (1–200) and `offset` (≥ 0); without `limit` it returns every incident. The `X-Total-Count` header always carries the number of incidents that match the filters | 400 if a filter, `limit` or `offset` is not valid |
 | `GET /api/v1/incidents/summary` | 200 with `total`, `by_status`, `by_category`, `by_origin` and `by_branch`; each breakdown includes every value, also at 0 | — |
 | `GET /api/v1/incidents/{id}` | 200 with the incident | 404 `incident_not_found` |
 | `PATCH /api/v1/incidents/{id}/status` | 200 with the incident; only changes `status` and `updated_at` | 400 `invalid_transition` (the message says which states are allowed) or `invalid_request`; 404 |
@@ -318,7 +318,24 @@ All of them require a token. The router has the `/inventory` prefix and is mount
 | `GET /api/v1/inventory/products/{id}` | One ingredient with its current stock | 200, 404 `ingredient_not_found` |
 | `POST /api/v1/inventory/orders/inbound` | Records a supplier delivery (`IngredientEntry`) | 201, 404, 422, 503 |
 | `POST /api/v1/inventory/orders/outbound` | Records consumption or waste (`IngredientExit`) | 201, **400 `insufficient_stock`**, 404, 422, 503 |
-| `GET /api/v1/inventory/orders` | `{"inbound": [...], "outbound": [...]}` newest first. Each order carries a flat projection of its ingredient (`ingredient_id`, `ingredient_name`, `ingredient_sku`, `ingredient_unit`) and `user_uuid`, with no nested object; the two `POST` routes return the same shape | 200 |
+| `GET /api/v1/inventory/orders` | `{"inbound": [...], "outbound": [...]}` newest first. Each order carries a flat projection of its ingredient (`ingredient_id`, `ingredient_name`, `ingredient_sku`, `ingredient_unit`) and `user_uuid`, with no nested object; the two `POST` routes return the same shape. Optional filters and pagination (see [Order history filters and pages](#order-history-filters-and-pages)); without them, every order | 200, 422 |
+
+### Order history filters and pages
+
+`GET /orders` accepts these optional query parameters, which can be combined:
+
+| Parameter | Effect |
+|---|---|
+| `type` | `inbound` (entries only) or `outbound` (exits only) |
+| `q` | Text in the ingredient name or SKU, case- and accent-insensitive (`platano` finds "Plátano maduro", as the backoffice history did in the browser); `%` and `_` are matched literally. Blank is ignored. Up to 120 characters |
+| `ingredient_id` | Only the orders of that ingredient (an unknown ID returns empty lists, not 404). Telemetry uses `?ingredient_id=X&type=inbound` |
+| `limit` | 1–200. Without it, every order that matches the filters, as the Milestone 5 briefing asks |
+| `offset` | ≥ 0, default 0 |
+
+- **One page over both lists:** the page is cut from entries and exits together, newest first (on the same `created_at`, entries first, then the highest `id`), and split into `inbound` and `outbound`. A page of 50 may have, for example, 30 entries and 20 exits. The body keeps its shape.
+- **`X-Total-Count`:** always present, with the number of orders (entries plus exits) that match the filters, ignoring `limit` and `offset`. It is declared in the OpenAPI schema.
+- **Out of range:** 422 `invalid_request` with the parameter in `details`, like the rest of the inventory.
+- **Offset pagination:** if an order is recorded between two pages, the next page may repeat a row; the client discards repeats by type and `id`.
 
 **Location and country.** Each order looks up its `location_id` in the [location catalogue](#location-catalogue-get-apiv1locations): a location only records ingredients from its own country (1–9 Colombia, 10–14 Florida). Otherwise, 422 `location_country_mismatch` (or `unknown_location` if the location is missing from the catalogue) with the error on the `location_id` field, and nothing is written; without the `locations` table, 503 `locations_unavailable`. On an exit, the location is checked before the stock. Orders recorded before this rule are not rewritten.
 
@@ -336,7 +353,7 @@ The exit locks the ingredient row (`SELECT ... FOR UPDATE`) while it calculates 
 
 ### Queries without N+1
 
-The API only uses `sqlmodel` (`select`, `func`, `col`), with no direct SQLAlchemy. `GET /products` is a single query (ingredients with two subqueries that add up entries and exits) and `GET /orders` is two (one per table, with a `join` to the ingredient), whatever the number of rows. `tests/inventory/test_queries.py` checks this by counting the SQL statements.
+The API only uses `sqlmodel` (`select`, `func`, `col`, `union_all`…), with no direct SQLAlchemy. `GET /products` is a single query (ingredients with two subqueries that add up entries and exits) and `GET /orders` is two, with or without filters and pages: the page (a `UNION ALL` of entries and exits, each with a `join` to the ingredient) and the total for `X-Total-Count`, whatever the number of rows. `tests/inventory/test_queries.py` checks this by counting the SQL statements.
 
 ### Read cache
 
@@ -345,9 +362,13 @@ The API only uses `sqlmodel` (`select`, `func`, `col`), with no direct SQLAlchem
 | Endpoint | TTL | Why |
 |---|---|---|
 | `GET /products` (one entry per country filter) | 60 s | It is the most frequent read and each one is a round trip to Supabase (~100 ms) |
-| `GET /orders` | 5 min | With ~21,000 orders it takes ~1.3 s; it is for reference and decides nothing |
+| `GET /orders` (one entry per combination of filters and page, with its total) | 5 min | With ~21,000 orders the full list takes ~1.3 s; it is for reference and decides nothing |
 
-- **Invalidation:** every committed write (`POST /products`, `/orders/inbound` and `/orders/outbound`) clears both right after the `commit`. A rejected exit does not touch it. A read that started before a write does not store its result.
+- **Bounded size:** `q` is free text, so the order cache keeps at most 256 entries (`TTLCache(max_entries=...)`); when full, it drops expired entries first and then the oldest. `q` is stored trimmed, lowercased and without accents, so `Plátano`, `platano` and ` PLATANO ` share an entry.
+
+**Accents without extensions:** the search strips accents from `q` in Python (`fold_text` in `schemas.py`) and compares it with the name and SKU passed through `lower()` and nested `replace()` calls in SQL (`ACCENT_FOLDS` in `service.py`: á, é, í, ó, ú, ü, ñ, ç and their variants, lowercase and uppercase). It needs no `unaccent` extension or migration, and behaves the same in Supabase and in the SQLite used by the tests.
+
+- **Invalidation:** every committed write (`POST /products`, `/orders/inbound` and `/orders/outbound`) clears both, every page included, right after the `commit`. A rejected exit does not touch it. A read that started before a write does not store its result.
 - **What it does not see:** writes from other processes (scripts, the Supabase dashboard) or other workers. Those only show up when the TTL expires. With a single uvicorn process, as now, there are no other cases.
 - **The stock of an exit never comes from the cache:** it is recalculated in the database with a lock, so a stale stock on screen cannot drive it negative.
 - **No per-user data:** both responses are the same for any authenticated user and the token is checked before reading the cache.

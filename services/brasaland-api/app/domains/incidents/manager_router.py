@@ -6,7 +6,9 @@ incident_repository.py y el ciclo de vida está en models.py (TRANSITIONS).
 - Los endpoints son síncronos porque TinyDB lo es; FastAPI los ejecuta en su pool de hilos.
 """
 
-from fastapi import APIRouter, Depends, Query, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.errors import ApiError, BadRequestValidationRoute
 from app.domains.incidents.dependencies import get_incident_repository
@@ -28,6 +30,14 @@ router = APIRouter(prefix="/incidents", tags=["incident-manager"], route_class=B
 
 INVALID_REQUEST = {400: {"description": "Entrada inválida (`invalid_request`, con `details` por campo)"}}
 NOT_FOUND = {404: {"description": "No existe ninguna incidencia con ese ID (`incident_not_found`)"}}
+TOTAL_COUNT = {
+    "X-Total-Count": {
+        "description": "Incidencias que cumplen los filtros, sin contar `limit` ni `offset`",
+        "schema": {"type": "integer"},
+    }
+}
+# Tope de `limit`: el backoffice pide páginas de 50.
+MAX_PAGE_SIZE = 200
 
 
 def found(incident: Incident | None, incident_id: int) -> Incident:
@@ -53,20 +63,33 @@ def create_incident(
     return repository.create(data)
 
 
-@router.get("", response_model=list[IncidentListItem], responses=INVALID_REQUEST)
+@router.get(
+    "",
+    response_model=list[IncidentListItem],
+    responses={200: {"description": "Página de incidencias", "headers": TOTAL_COUNT}, **INVALID_REQUEST},
+)
 def list_incidents(
+    response: Response,
     status: IncidentStatus | None = Query(None, description="Filtra por estado"),
     origin: IncidentOrigin | None = Query(None, description="Filtra por origen"),
     branch: Branch | None = Query(None, description="Filtra por sede"),
     category: IncidentCategory | None = Query(None, description="Filtra por categoría"),
+    limit: Annotated[
+        int | None, Query(ge=1, le=MAX_PAGE_SIZE, description="Máximo de incidencias; sin él, todas")
+    ] = None,
+    offset: Annotated[int, Query(ge=0, description="Incidencias que se saltan antes de la página")] = 0,
     repository: IncidentRepository = Depends(get_incident_repository),
 ) -> list[IncidentListItem]:
     """Lista las incidencias, de la más reciente a la más antigua. Los filtros se pueden combinar.
 
     Cada fila trae lo que muestra el listado; `updated_at` solo está en el detalle (GET /incidents/{id}).
+    Sin `limit` devuelve todas; con `limit` y `offset`, solo esa página. La cabecera `X-Total-Count`
+    lleva siempre el total que cumple los filtros.
     """
     incidents = repository.list(status=status, origin=origin, branch=branch, category=category)
-    return [incident.to_list_item() for incident in incidents]
+    response.headers["X-Total-Count"] = str(len(incidents))
+    page = incidents[offset:] if limit is None else incidents[offset : offset + limit]
+    return [incident.to_list_item() for incident in page]
 
 
 # Antes de /{incident_id}, para que "summary" no se interprete como un ID.

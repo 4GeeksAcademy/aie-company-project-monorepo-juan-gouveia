@@ -7,9 +7,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useFormTelemetry } from "@/hooks/useFormTelemetry";
 import { useListFilterTelemetry } from "@/hooks/useListFilterTelemetry";
-import { useShowMore } from "@/hooks/useShowMore";
 import { handleHide } from "@/lib/telemetry/lifecycle";
-import { changedFilterEvents, createFormSession } from "@/lib/telemetry/navigation";
+import { changedFilterEvents, createFormSession, pageExtendedProperties } from "@/lib/telemetry/navigation";
 
 const track = jest.fn();
 jest.mock("@/lib/telemetry", () => ({ track: (...args: unknown[]) => track(...args) }));
@@ -151,20 +150,17 @@ describe("filtros de las listas", () => {
 });
 
 describe("list_page_extended", () => {
-  it("cada Mostrar más emite hasta dónde llega la lista", () => {
-    const api: { current: ReturnType<typeof useShowMore> | null } = { current: null };
-    function Probe() {
-      api.current = useShowMore(120, "k", 50, { listId: "order_history", filtersActive: true });
-      return null;
-    }
-    act(() => root.render(createElement(Probe)));
+  it("lleva hasta dónde llegará la lista, sin pasar del total", () => {
+    expect(pageExtendedProperties("order_history", true, 100, 120)).toEqual({
+      list_id: "order_history",
+      visible_rows: 100,
+      total_rows: 120,
+      filters_active: true,
+    });
+    expect(pageExtendedProperties("incident_manager", false, 150, 120)).toMatchObject({ visible_rows: 120, total_rows: 120 });
+  });
 
-    act(() => api.current?.showMore());
-    act(() => api.current?.showMore());
-
-    expect(events("list_page_extended")).toEqual([
-      { list_id: "order_history", visible_rows: 100, total_rows: 120, filters_active: true },
-      { list_id: "order_history", visible_rows: 120, total_rows: 120, filters_active: true },
-    ]);
+  it("no hay evento con la lista vacía", () => {
+    expect(pageExtendedProperties("order_history", false, 50, 0)).toBeNull();
   });
 });

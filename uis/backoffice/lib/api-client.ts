@@ -159,6 +159,24 @@ export async function apiJsonWithRequestId<T>(path: string, options: ApiRequestO
   return { data: await readJson<T>(res), requestId };
 }
 
+// Cabecera con el total de un listado paginado (GET /incidents y GET /inventory/orders): las filas que
+// cumplen los filtros, sin contar `limit` ni `offset`. El BFF la reenvía.
+export const TOTAL_COUNT_HEADER = "X-Total-Count";
+
+// Respuesta de un listado paginado: el cuerpo y el total de la cabecera, o null si falta o no es un
+// entero (quien llama decide qué hacer sin él).
+export interface ApiPage<T> {
+  data: T;
+  total: number | null;
+}
+
+export async function apiJsonWithTotal<T>(path: string, options: ApiRequestOptions): Promise<ApiPage<T>> {
+  const res = await apiFetch(path, options);
+  const raw = res.headers.get(TOTAL_COUNT_HEADER);
+  const total = raw !== null && /^\d+$/.test(raw.trim()) ? Number(raw) : null;
+  return { data: await readJson<T>(res), total };
+}
+
 // Lee el cuerpo JSON de una respuesta correcta; si no se puede, lanza un ApiError legible.
 export async function readJson<T>(res: Response): Promise<T> {
   try {

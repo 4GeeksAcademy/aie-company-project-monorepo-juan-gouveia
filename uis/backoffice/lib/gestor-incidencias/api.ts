@@ -1,4 +1,4 @@
-import { ApiError, apiJson, apiJsonWithRequestId, jsonBody } from "@/lib/api-client";
+import { ApiError, apiJson, apiJsonWithRequestId, apiJsonWithTotal, jsonBody } from "@/lib/api-client";
 import { track } from "@/lib/telemetry";
 import {
   incidentCreatedProperties,
@@ -11,6 +11,7 @@ import type {
   IncidentCreateInput,
   IncidentFilters,
   IncidentListItem,
+  IncidentPage,
   IncidentStatus,
   IncidentSummary,
 } from "@/types/incident-manager";
@@ -41,16 +42,26 @@ export async function createIncident(input: IncidentCreateInput): Promise<Incide
   return data;
 }
 
-// GET /incidents con los filtros elegidos (los vacíos no se envían). Más reciente primero.
-export function listIncidents(filters: IncidentFilters): Promise<IncidentListItem[]> {
+// Incidencias por página que pide el gestor ("Mostrar más" pide las siguientes).
+export const INCIDENT_PAGE_SIZE = 50;
+
+// GET /incidents con los filtros elegidos (los vacíos no se envían) y una página: `limit` incidencias
+// desde `offset`, la más reciente primero. El total que cumple los filtros llega en X-Total-Count;
+// si faltara, se toma lo recibido como el final de la lista (no se ofrecen más páginas).
+export async function listIncidents(
+  filters: IncidentFilters,
+  { offset = 0, limit = INCIDENT_PAGE_SIZE }: { offset?: number; limit?: number } = {}
+): Promise<IncidentPage> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value) params.set(key, value);
   }
-  const query = params.toString();
-  return apiJson(query ? `${INCIDENTS_PATH}?${query}` : INCIDENTS_PATH, {
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  const { data, total } = await apiJsonWithTotal<IncidentListItem[]>(`${INCIDENTS_PATH}?${params}`, {
     fallback: "no se pudieron cargar las incidencias",
   });
+  return { items: data, total: total ?? offset + data.length };
 }
 
 // GET /incidents/summary: totales por estado, categoría, origen y sede.

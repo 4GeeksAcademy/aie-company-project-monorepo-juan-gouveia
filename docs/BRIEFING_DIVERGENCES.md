@@ -812,10 +812,10 @@ Se usa la cadena del **Session pooler** de Supabase, que funciona por IPv4; la c
 La consigna pide SQLModel y "no uses SQLAlchemy directamente", y a la vez evitar el problema N+1. La forma habitual de lo segundo (`selectinload` o `joinedload`) se importa de `sqlalchemy.orm`, así que se resolvió con lo que exporta `sqlmodel`:
 
 - `GET /inventory/products` es una sola consulta: los ingredientes con `LEFT OUTER JOIN` a dos subconsultas que suman entradas y salidas por ingrediente (`func.sum`, `func.coalesce`).
-- `GET /inventory/orders` son dos consultas, una por tabla, cada una con `select(Orden, Ingredient).join(Ingredient)`.
+- `GET /inventory/orders` son dos consultas, una por tabla, cada una con `select(Orden, Ingredient).join(Ingredient)`. Desde la paginación (2026-12-02) siguen siendo dos, pero distintas: la página, con entradas y salidas juntas en un `union_all` (cada parte con su `join` al ingrediente), y el total para `X-Total-Count`. `union_all`, `literal`, `cast`, `null`, `or_` y `func.replace` también los exporta `sqlmodel`.
 - Los `Relationship` están declarados, pero el código no los recorre en bucles.
 
-Una prueba cuenta las sentencias SQL: 1 y 2 consultas, con 1 o con 20 ingredientes. Contra una versión ingenua que lee `entry.ingredient` en un bucle, el mismo contador da 21 consultas.
+Una prueba cuenta las sentencias SQL: 1 y 2 consultas, con 1 o con 20 ingredientes (con filtros y página, también). Contra una versión ingenua que lee `entry.ingredient` en un bucle, el mismo contador da 21 consultas.
 
 Hay tres usos de SQLAlchemy fuera de lo anterior, ninguno para modelar ni consultar:
 

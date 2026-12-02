@@ -1,7 +1,8 @@
 // Navegación y abandono de flujos (plan, §5.3): lógica pura de `form_validation_failed`,
-// `form_abandoned` y `list_filter_applied`. Los hooks (useFormTelemetry, useListFilterTelemetry y
-// useShowMore) la envuelven y emiten con track(); así ningún formulario ni lista instrumenta nada por
-// su cuenta. Solo viajan nombres de campos y de filtros, nunca lo escrito (§8.1).
+// `form_abandoned`, `list_filter_applied` y `list_page_extended`. Los hooks (useFormTelemetry,
+// useListFilterTelemetry, useOrders y useIncidents) la envuelven y emiten con track(); así ningún
+// formulario ni lista instrumenta nada por su cuenta. Solo viajan nombres de campos y de filtros,
+// nunca lo escrito (§8.1).
 
 export type FormId =
   | "login"
@@ -108,4 +109,22 @@ export function changedFilterEvents(
         result_count: resultCount,
       };
     });
+}
+
+// `list_page_extended` al pulsar "Mostrar más" en una lista que pide sus páginas a la API (historial
+// de órdenes y gestor de incidencias): hasta dónde llegará la lista y cuántas filas tiene en total.
+// null si la lista está vacía.
+export function pageExtendedProperties(
+  listId: ListId,
+  filtersActive: boolean,
+  visibleRows: number,
+  totalRows: number
+): Record<string, unknown> | null {
+  if (totalRows <= 0) return null;
+  return {
+    list_id: listId,
+    visible_rows: Math.min(visibleRows, totalRows),
+    total_rows: totalRows,
+    filters_active: filtersActive,
+  };
 }

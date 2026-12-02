@@ -501,7 +501,7 @@ La cuenta temporal se borró al terminar con `DELETE /api/v1/users/{id}` (200). 
 
 ## 9. Fuera de alcance y mejoras futuras
 
-- **Paginación** de `GET /incidents` y `GET /inventory/orders`: los dos devuelven la colección completa. Con usuarios reales y más volumen convendrá añadir `limit`/`offset` o un cursor. Cambia el contrato de consulta y no la forma de cada elemento, así que no forma parte de esta auditoría.
+- **Paginación** de `GET /incidents` y `GET /inventory/orders`: los dos devuelven la colección completa. Con usuarios reales y más volumen convendrá añadir `limit`/`offset` o un cursor. Cambia el contrato de consulta y no la forma de cada elemento, así que no forma parte de esta auditoría. **Hecho el 2026-12-02:** `limit`/`offset` opcionales y el total en `X-Total-Count`; sin `limit` devuelven todo, y los esquemas `IncidentListItem` y `OrdersRead` no cambian (con `limit`, cada lista de `OrdersRead` lleva su parte de la página). La guarda de `tests/integration/test_response_models.py` sigue pasando.
 - **Herramienta de talento** (`lib/talento/api.ts`): consume una API externa, no `brasaland-api`.
 
 ## 10. Criterios de evaluación

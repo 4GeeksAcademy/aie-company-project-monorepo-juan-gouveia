@@ -13,6 +13,10 @@ Los endpoints son síncronos, como la sesión de SQLModel; FastAPI los ejecuta e
 serializado desde los mismos schemas de respuesta que devuelve el servicio y lo envían tal cual, con
 la cabecera `X-Cache` (`HIT` o `MISS`). El `response_model` se mantiene para documentar el contrato
 en OpenAPI.
+
+`GET /orders` acepta filtros (`type`, `q`, `ingredient_id`) y paginación opcional (`limit`, `offset`):
+sin `limit` devuelve todas las órdenes, como pide el briefing. El total filtrado va siempre en la
+cabecera `X-Total-Count`.
 """
 
 from typing import Annotated
@@ -24,7 +28,8 @@ from sqlmodel import Session
 from app.core.database import get_db
 from app.domains.auth.dependencies import get_current_user
 from app.domains.inventory import service
-from app.domains.inventory.cache import ORDERS_KEY, orders_cache, products_cache, products_key
+from app.domains.inventory.cache import orders_cache, orders_key, products_cache, products_key
+from app.domains.inventory.models import NAME_MAX_LENGTH
 from app.domains.inventory.schemas import (
     Country,
     IngredientCreate,
@@ -33,7 +38,9 @@ from app.domains.inventory.schemas import (
     IngredientExitCreate,
     IngredientExitRead,
     IngredientRead,
+    OrderFilters,
     OrdersRead,
+    OrderType,
 )
 from app.domains.users.models import User
 
@@ -49,6 +56,14 @@ LOCATION = {
     503: {"description": "No se pudo leer el catálogo de locales (`locations_unavailable`); no se escribe nada"},
 }
 CACHED = {"X-Cache": {"description": "`HIT` si la respuesta salió de la caché; `MISS` si se consultó la base"}}
+TOTAL_COUNT = {
+    "X-Total-Count": {
+        "description": "Órdenes (entradas más salidas) que cumplen los filtros, sin contar `limit` ni `offset`",
+        "schema": {"type": "integer"},
+    }
+}
+# Tope de `limit`: el historial del backoffice pide páginas de 50.
+MAX_PAGE_SIZE = 200
 
 INGREDIENT_LIST = TypeAdapter(list[IngredientRead])
 
@@ -130,12 +145,35 @@ def create_outbound_order(
 @router.get(
     "/orders",
     response_model=OrdersRead,
-    responses={200: {"description": "Entradas y salidas", "headers": CACHED}},
+    responses={200: {"description": "Entradas y salidas", "headers": {**CACHED, **TOTAL_COUNT}}, **INVALID},
 )
-def list_orders(session: Session = Depends(get_db)) -> Response:
-    """Lista todas las entradas y salidas con los datos de su ingrediente y su `user_uuid`.
+def list_orders(
+    type: Annotated[OrderType | None, Query(description='Solo "inbound" (entradas) o "outbound" (salidas)')] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=NAME_MAX_LENGTH, description="Texto en el nombre o el SKU del ingrediente, sin distinguir mayúsculas ni tildes"),
+    ] = None,
+    ingredient_id: Annotated[int | None, Query(ge=1, description="Solo las órdenes de este ingrediente")] = None,
+    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE, description="Máximo de órdenes; sin él, todas")] = None,
+    offset: Annotated[int, Query(ge=0, description="Órdenes que se saltan antes de la página")] = 0,
+    session: Session = Depends(get_db),
+) -> Response:
+    """Lista las entradas y salidas con los datos de su ingrediente y su `user_uuid`, de la más reciente
+    a la más antigua. Los filtros se pueden combinar.
 
-    Caché de 5 minutos; cualquier escritura del inventario la limpia.
+    Sin `limit` devuelve todas; con `limit` y `offset`, solo esa página, calculada sobre entradas y
+    salidas juntas: cada lista lleva su parte. La cabecera `X-Total-Count` lleva siempre el total de
+    órdenes que cumplen los filtros.
+
+    Caché de 5 minutos por combinación de parámetros; cualquier escritura del inventario la limpia.
     """
-    body, hit = orders_cache.get_or_load(ORDERS_KEY, lambda: service.list_orders(session).model_dump_json().encode())
-    return cached_json(body, hit)
+    filters = OrderFilters(type=type, q=(q or "").strip() or None, ingredient_id=ingredient_id)
+
+    def load() -> tuple[bytes, int]:
+        orders = service.list_orders(session, filters, limit=limit, offset=offset)
+        return orders.model_dump_json().encode(), service.count_orders(session, filters)
+
+    (body, total), hit = orders_cache.get_or_load(orders_key(filters, limit, offset), load)
+    response = cached_json(body, hit)
+    response.headers["X-Total-Count"] = str(total)
+    return response
