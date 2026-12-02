@@ -362,7 +362,7 @@ An exit that would leave **the stock of its location** negative is rejected **be
 {"error": {"code": "insufficient_stock", "message": "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Laureles. Disponible: 0, solicitado: 3."}}
 ```
 
-The exit locks the ingredient row (`SELECT ... FOR UPDATE`) while it calculates stock, so two simultaneous exits cannot spend the same stock.
+The exit locks the ingredient row (`SELECT ... FOR UPDATE`) while it calculates stock, so two simultaneous exits cannot spend the same stock. There are no routes to edit or delete ingredients or orders: a `PUT`, `PATCH` or `DELETE` on them answers 405, which is the rejection measured by the `direct_stock_edit_rejected` metric (the backoffice triggers it with the "Ajustar stock" action).
 
 ### Stock and minimums per location
 
@@ -373,7 +373,7 @@ PR 5 (gap B3 of the telemetry plan). The briefing's stock-out KPI counts the tim
 - **Exit response:** `POST /orders/outbound` returns `IngredientExitCreated`: the exit plus `location_stock_before`, `location_stock_after`, `min_quantity` and `min_source`, read with the ingredient row locked. The backoffice knows whether the exit crossed the minimum without another request. The history (`GET /orders`) keeps the briefing's shape.
 - **Negative stock from before:** while the rule compared with the total, an exit could use another location's stock. Those orders stay as they are, and `stock_by_location` shows the negative value.
 - **Migration:** only [`migrations/008_stock_thresholds.sql`](./migrations/008_stock_thresholds.sql) creates the table, with its foreign keys to `ingredients` and `locations` and RLS like 004; the model has its own registry and `init_db` does not create it. **Run it in the Supabase SQL Editor before starting the API with this code:** without the table, `GET /products` and exits answer 503 `stock_thresholds_unavailable` and the log (`api.inventory`) asks for the migration. It is idempotent.
-- **Queries:** the list is three queries (four with `location_id`): the total, the stock per location and the configured minimums, whatever the number of ingredients and orders. There are no routes to edit or delete ingredients or orders: a `PUT`, `PATCH` or `DELETE` on them answers 405, which is the rejection measured by the `direct_stock_edit_rejected` metric (the backoffice triggers it with the "Ajustar stock" action).
+- **Queries:** the list is three queries (four with `location_id`): the total, the stock per location and the configured minimums, whatever the number of ingredients and orders.
 
 ### Queries without N+1
 
@@ -385,7 +385,7 @@ The API only uses `sqlmodel` (`select`, `func`, `col`, `union_all`…), with no 
 
 | Endpoint | TTL | Why |
 |---|---|---|
-| `GET /products` (one entry per country filter) | 60 s | It is the most frequent read and each one is a round trip to Supabase (~100 ms) |
+| `GET /products` (one entry per country and location filter) | 60 s | It is the most frequent read and each one is a round trip to Supabase (~100 ms) |
 | `GET /orders` (one entry per combination of filters and page, with its total) | 5 min | With ~21,000 orders the full list takes ~1.3 s; it is for reference and decides nothing |
 
 - **Bounded size:** `q` is free text, so the order cache keeps at most 256 entries (`TTLCache(max_entries=...)`); when full, it drops expired entries first and then the oldest. `q` is stored trimmed, lowercased and without accents, so `Plátano`, `platano` and ` PLATANO ` share an entry.
