@@ -1,4 +1,4 @@
-"""Inventario por HTTP (Hito 5): contrato de las 6 rutas de `/api/v1/inventory`.
+"""Inventario por HTTP (Hito 5): contrato de las 6 rutas de `/api/v1/inventory`, más las alertas de precio (PR 4).
 
 Comprueba lo que una prueba unitaria no ve: el registro del router bajo `/inventory`, la protección
 con token, el `user_uuid` sacado del token de cada usuario, los códigos de estado, el formato
@@ -6,8 +6,13 @@ con token, el `user_uuid` sacado del token de cada usuario, los códigos de esta
 temporal de `inventory_engine`, vacío en cada prueba.
 """
 
-import pytest
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
+import pytest
+from sqlmodel import Session
+
+from app.domains.telemetry.models import TELEMETRY_METADATA, TelemetryEventRow
 from app.domains.users.models import Role
 from app.main import app
 from tests.inventory.helpers import entry_data, exit_data, ingredient_data
@@ -21,6 +26,8 @@ INVENTORY_ROUTES = [
     ("post", f"{BASE}/orders/inbound"),
     ("post", f"{BASE}/orders/outbound"),
     ("get", f"{BASE}/orders"),
+    # Alertas de precio (PR 4): una lectura más, fuera del briefing del Hito 5, que no cambia el stock.
+    ("get", f"{BASE}/price-alerts"),
 ]
 
 
@@ -40,7 +47,7 @@ def beef(api, headers):
 # --- Router y protección ---------------------------------------------------------------------
 
 
-def test_router_exposes_exactly_the_six_briefing_routes_and_none_to_edit_stock():
+def test_router_exposes_the_six_briefing_routes_plus_price_alerts_and_none_to_edit_stock():
     # Desde el esquema OpenAPI: lo que la API publica, sea cual sea su organización interna de routers.
     routes = {
         (method.upper(), path)
@@ -353,3 +360,104 @@ def test_openapi_documents_the_orders_filters_and_total_count_header():
 
     assert {"X-Total-Count", "X-Cache"} <= operation["responses"]["200"]["headers"].keys()
     assert {param["name"] for param in operation["parameters"]} == {"type", "q", "ingredient_id", "limit", "offset"}
+
+
+# --- Alertas de precio (PR 4) -------------------------------------------------------------------
+
+
+@pytest.fixture
+def price_alert(inventory_engine):
+    """Una alerta de subida de la Falda de ternera, de hace un día, en desarrollo."""
+    TELEMETRY_METADATA.create_all(inventory_engine)
+    tags = {
+        "order_id": 1,
+        "location_id": 3,
+        "country": "CO",
+        "currency": "COP",
+        "product_id": 1,
+        "product_category": "proteína",
+        "quantity": 20,
+        "unit": "kg",
+        "supplier_id": 2,
+        "unit_cost": 44000,
+        "historical_avg_unit_cost": 38200,
+        "variance_pct": 15.18,
+        "threshold_pct": 10,
+        "history_window_days": 90,
+        "history_sample_size": 3,
+        "environment": "development",
+    }
+    event = TelemetryEventRow(
+        id=uuid4(),
+        timestamp=datetime.now(UTC) - timedelta(days=1),
+        service="backoffice",
+        event_type="ingredient_price_variance_detected",
+        level="warn",
+        tags=tags,
+    )
+    with Session(inventory_engine) as session:
+        session.add(event)
+        session.commit()
+
+
+ALERTS = f"{BASE}/price-alerts"
+
+
+@pytest.mark.parametrize("role", [Role.MANAGER, Role.ADMIN])
+def test_price_alerts_are_for_managers_and_admins(api, make_user, beef, price_alert, role):
+    _, user_headers = make_user(f"{role.value}@brasaland.com", role=role)
+
+    response = api.get(ALERTS, params={"environment": "development"}, headers=user_headers)
+
+    assert response.status_code == 200
+    [alert] = response.json()
+    assert (alert["product_name"], alert["supplier_name"], alert["variance_pct"]) == ("Falda de ternera", "Carnes del Valle S.A.", 15.18)
+
+
+def test_price_alerts_are_forbidden_for_a_plain_user(api, make_user, price_alert):
+    _, user_headers = make_user("cocina@brasaland.com", role=Role.USER)
+
+    response = api.get(ALERTS, params={"environment": "development"}, headers=user_headers)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+
+
+def test_price_alerts_default_to_rises_of_the_last_30_days(api, headers, price_alert):
+    rises = api.get(ALERTS, params={"environment": "development"}, headers=headers).json()
+    drops = api.get(ALERTS, params={"environment": "development", "direction": "down"}, headers=headers).json()
+    other_env = api.get(ALERTS, params={"environment": "production"}, headers=headers).json()
+
+    assert (len(rises), drops, other_env) == (1, [], [])
+
+
+@pytest.mark.parametrize(
+    ("params", "field"),
+    [
+        ({}, "environment"),
+        ({"environment": "test"}, "environment"),
+        ({"environment": "development", "days": 15}, "days"),
+        ({"environment": "development", "direction": "sideways"}, "direction"),
+        ({"environment": "development", "country": "MX"}, "country"),
+    ],
+    ids=["environment-missing", "environment-unknown", "days-15", "direction-unknown", "country-unknown"],
+)
+def test_price_alerts_invalid_params_are_422(api, headers, params, field):
+    response = api.get(ALERTS, params=params, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["field"] == field
+
+
+@pytest.mark.parametrize("days", [7, 30, 90])
+def test_price_alerts_accept_the_three_windows(api, headers, price_alert, days):
+    response = api.get(ALERTS, params={"environment": "development", "days": days}, headers=headers)
+
+    assert (response.status_code, len(response.json())) == (200, 1)
+
+
+def test_openapi_documents_the_price_alerts_parameters():
+    operation = app.openapi()["paths"][ALERTS]["get"]
+
+    assert {param["name"] for param in operation["parameters"]} == {"environment", "days", "country", "direction"}
+    assert "403" in operation["responses"]

@@ -16,7 +16,7 @@ Brasaland's central API, built with FastAPI and organized by domain as described
 - **Passwords (AUTH-03, branch `feature/password-reset`):** reset by email (Resend) and change while signed in. See [Password reset and change](#password-reset-and-change).
 - **Incident manager (branch `feature/incident-manager`):** creation, filtered list, detail, status changes and metrics. See [Centralized incident manager](#centralized-incident-manager).
 - **Telemetry (branches `feature/telemetry-capture` and `feature/telemetry-storage`):** `POST /telemetry/events` validates each event of the backoffice batches on its own, stores the valid ones in the Supabase `telemetry_events` table with a single INSERT per batch and answers `{"received", "stored", "rejected"}`. See [Telemetry receiver](#telemetry-receiver-post-telemetryevents).
-- **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 6 `suppliers` routes and the 6 `inventory` routes, which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
+- **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 6 `suppliers` routes and the 7 `inventory` routes (the 6 of the briefing plus `GET /price-alerts`), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
 - **Storage:**
   - The latest incident analysis is kept in memory and is lost when the API restarts.
   - Suppliers and the manager's incidents are stored in a TinyDB file, `storage/brasaland-db.json`, which survives restarts. Each has its own table, and they share one lock per file. TinyDB is temporary until Postgres with an ORM exists.
@@ -149,6 +149,7 @@ app/
     │   ├── models.py       # ORM models (SQLModel): Ingredient, IngredientEntry, IngredientExit
     │   ├── schemas.py      # Pydantic request and response schemas, separate from the models
     │   ├── service.py      # Stock calculated in SQL, negative stock rejection and lists without N+1
+    │   ├── price_alerts.py # Price alerts: ingredient_price_variance_detected events with product and supplier names
     │   ├── router.py       # /inventory endpoints
     │   ├── cache.py        # Cache for GET /products (60 s) and GET /orders (5 min); writes clear it
     │   └── seed.py         # Briefing seed data (`uv run seed-inventory`)
@@ -319,6 +320,7 @@ All of them require a token. The router has the `/inventory` prefix and is mount
 | `POST /api/v1/inventory/orders/inbound` | Records a supplier delivery (`IngredientEntry`) | 201, 404, 422, 503 |
 | `POST /api/v1/inventory/orders/outbound` | Records consumption or waste (`IngredientExit`) | 201, **400 `insufficient_stock`**, 404, 422, 503 |
 | `GET /api/v1/inventory/orders` | `{"inbound": [...], "outbound": [...]}` newest first. Each order carries a flat projection of its ingredient (`ingredient_id`, `ingredient_name`, `ingredient_sku`, `ingredient_unit`) and `user_uuid`, with no nested object; the two `POST` routes return the same shape. Optional filters and pagination (see [Order history filters and pages](#order-history-filters-and-pages)); without them, every order | 200, 422 |
+| `GET /api/v1/inventory/price-alerts` | Price alerts of the last 7, 30 or 90 days, with product and supplier names; **`admin` and `manager` only** (see [Price alerts](#price-alerts-get-apiv1inventoryprice-alerts)) | 200, 403, 422 |
 
 ### Order history filters and pages
 
@@ -336,6 +338,15 @@ All of them require a token. The router has the `/inventory` prefix and is mount
 - **`X-Total-Count`:** always present, with the number of orders (entries plus exits) that match the filters, ignoring `limit` and `offset`. It is declared in the OpenAPI schema.
 - **Out of range:** 422 `invalid_request` with the parameter in `details`, like the rest of the inventory.
 - **Offset pagination:** if an order is recorded between two pages, the next page may repeat a row; the client discards repeats by type and `id`.
+
+### Price alerts (`GET /api/v1/inventory/price-alerts`)
+
+For Purchasing (Lucía): which products had an anomalous cost, and from which supplier. **Only `admin` and `manager`** (`require_manager_or_admin`, like the `/reporting` reads); any other role gets 403 `forbidden`. It is a read outside the Milestone 5 briefing and does not change stock.
+
+- **Source:** the `ingredient_price_variance_detected` events in `telemetry_events`, the same ones the weekly report counts (`price_alert_events_count`), so both numbers always agree. The rule (more than 10 % away from the 90-day average of the same product and supplier, with at least 3 entries) is applied by the backoffice when an entry is recorded, which also shows the warning in the form.
+- **Parameters:** `environment` (required: `development`, `staging` or `production`; the backoffice sends its own, so test data never mixes with real data), `days` (7, 30 or 90; 30 by default), `country` (`CO` or `US`, optional) and `direction` (`up` by default, like the KPI; `down` or `all`). Anything else, 422.
+- **Response:** a list of `PriceAlertRead`, newest first: the entry (`order_id`, `timestamp`), location, country and currency, the product (id, name, SKU, unit), the supplier (directory id and the name written on the entry), the cost, the 90-day average, the variance (positive when it rose) and the number of entries in the average. The names come from a `LEFT JOIN` to `ingredients` and `ingredient_entries`: if the row no longer exists, the alert still appears, with `null` names. An event whose tags are not valid is skipped and logged (`api.inventory`).
+- **One query, no cache:** an alert must show as soon as the entry is recorded. With 90 days at most there is no pagination. The `tags` reads (`tags["variance_pct"].as_float()`) become `->>` in PostgreSQL and `json_extract` in SQLite, with `sqlmodel` only.
 
 **Location and country.** Each order looks up its `location_id` in the [location catalogue](#location-catalogue-get-apiv1locations): a location only records ingredients from its own country (1–9 Colombia, 10–14 Florida). Otherwise, 422 `location_country_mismatch` (or `unknown_location` if the location is missing from the catalogue) with the error on the `location_id` field, and nothing is written; without the `locations` table, 503 `locations_unavailable`. On an exit, the location is checked before the stock. Orders recorded before this rule are not rewritten.
 
