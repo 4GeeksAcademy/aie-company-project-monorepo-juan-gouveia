@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-// Lista pintada por partes (historial de órdenes y gestor de incidencias). Se monta con react-dom y
+// Lista pintada por partes (historial de órdenes). Se monta con react-dom y
 // `act`, como use-async-data.test.ts.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";

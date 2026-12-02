@@ -57,6 +57,12 @@ export interface IncidentFilters {
   branch: Branch | "";
 }
 
+// Una página del listado: sus incidencias y el total que cumple los filtros (X-Total-Count).
+export interface IncidentPage {
+  items: IncidentListItem[];
+  total: number;
+}
+
 // Respuesta de GET /incidents/summary: cada desglose trae todos los valores, también en 0.
 export interface IncidentSummary {
   total: number;

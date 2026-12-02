@@ -11,28 +11,32 @@ import ShowMoreButton from "@/components/ShowMoreButton";
 import { useIncidentSummary } from "@/hooks/useIncidentSummary";
 import { useIncidents } from "@/hooks/useIncidents";
 import { useListFilterTelemetry } from "@/hooks/useListFilterTelemetry";
-import { SHOW_MORE_STEP, useShowMore } from "@/hooks/useShowMore";
 import type { IncidentListItem, IncidentStatus } from "@/types/incident-manager";
 
 // Panel del gestor de incidencias: el resumen arriba y el listado con filtros debajo.
 // Cada bloque carga por su cuenta y muestra su propio error, así que un fallo no rompe la página.
 export default function IncidentPanel() {
-  const { filters, updateFilter, clearFilters, hasFilters, incidents, fetchState, changeStatus, reload } =
-    useIncidents();
+  const {
+    filters,
+    updateFilter,
+    clearFilters,
+    hasFilters,
+    incidents,
+    total,
+    apiTotal,
+    nextCount,
+    loadMore,
+    moreState,
+    fetchState,
+    changeStatus,
+    reload,
+  } = useIncidents();
   const summary = useIncidentSummary();
-  // Pinta 50 incidencias y 50 más por clic. Vuelve a 50 solo al cambiar los filtros (otra lista): un
-  // cambio de estado sustituye la lista entera y no debe plegarla ni hacer perder la posición.
-  const { visible, nextCount, showMore } = useShowMore(
-    incidents.length,
-    `${filters.status}|${filters.origin}|${filters.branch}`,
-    SHOW_MORE_STEP,
-    { listId: "incident_manager", filtersActive: hasFilters }
-  );
-  // Telemetría: qué filtros se usan, con las incidencias que devuelve la API para ellos.
+  // Telemetría: qué filtros se usan, con el total que da la API para ellos (no solo la primera página).
   useListFilterTelemetry(
     "incident_manager",
     { status: filters.status, origin: filters.origin, branch: filters.branch },
-    fetchState.status === "success" ? incidents.length : null
+    apiTotal
   );
 
   async function handleStatusChange(incident: IncidentListItem, next: IncidentStatus): Promise<string | null> {
@@ -72,7 +76,7 @@ export default function IncidentPanel() {
         {fetchState.status === "success" && (
           <>
             <p className="text-sm text-black" aria-live="polite">
-              {incidents.length === 1 ? "1 incidencia" : `${incidents.length} incidencias`}
+              {total === 1 ? "1 incidencia" : `${total} incidencias`}
               {hasFilters && " con los filtros aplicados"}, de la más reciente a la más antigua.
             </p>
             {incidents.length === 0 ? (
@@ -95,8 +99,15 @@ export default function IncidentPanel() {
               </EmptyMessage>
             ) : (
               <>
-                <IncidentList incidents={incidents.slice(0, visible)} onStatusChange={handleStatusChange} />
-                <ShowMoreButton visible={visible} total={incidents.length} nextCount={nextCount} onShowMore={showMore} />
+                <IncidentList incidents={incidents} onStatusChange={handleStatusChange} />
+                <ShowMoreButton
+                  visible={incidents.length}
+                  total={total}
+                  nextCount={nextCount}
+                  onShowMore={loadMore}
+                  loading={moreState.status === "loading"}
+                />
+                {moreState.status === "error" && <RetryableError onRetry={loadMore}>{moreState.message}</RetryableError>}
               </>
             )}
           </>

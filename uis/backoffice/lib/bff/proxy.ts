@@ -14,8 +14,9 @@ const API_TIMEOUT_MS = 15_000;
 // Cabeceras que se copian en cada sentido; el resto (host, cookies…) no se reenvía.
 // x-request-id: correlación de la telemetría (el navegador lo crea, la API lo registra y lo devuelve).
 // x-cache: HIT o MISS de las cachés de la API (inventario, locales y reporte semanal), para `api_latency_recorded`.
+// x-total-count: total de los listados paginados (GET /incidents y GET /inventory/orders), sin `limit` ni `offset`.
 const REQUEST_HEADERS = ["content-type", "accept", "authorization", "x-request-id"];
-const RESPONSE_HEADERS = ["content-type", "content-disposition", "x-request-id", "x-cache"];
+const RESPONSE_HEADERS = ["content-type", "content-disposition", "x-request-id", "x-cache", "x-total-count"];
 
 function errorResponse(status: number, code: string, message: string) {
   return Response.json({ error: { code, message } }, { status });
