@@ -24,7 +24,8 @@ function MenuIcon({ open }: { open: boolean }) {
 // Menú hamburguesa de móvil y tablet (por debajo de xl, donde la cabecera no tiene sitio para el
 // menú). El panel se despliega bajo la cabecera, a todo el ancho y superpuesto a la página, así que
 // la altura fija de la cabecera (de la que depende FilterBar) no cambia. Muestra las mismas secciones
-// que el menú de escritorio, con todos sus enlaces visibles. Se cierra con el botón, con Escape
+// que el menú de escritorio, con todos sus enlaces visibles: cada sección con su cabecera, también
+// las de una sola herramienta (Reportes, Proveedores), y debajo sus herramientas. Se cierra con el botón, con Escape
 // (devolviendo el foco al botón), al tocar fuera y al elegir un enlace.
 export default function MobileNav() {
   const [open, setOpen] = useState(false);
@@ -61,28 +62,20 @@ export default function MobileNav() {
             className="absolute inset-x-0 top-full max-h-[75vh] overflow-y-auto border-b border-red-200 bg-white px-3 py-3 shadow-lg md:px-4"
           >
             <ul className="flex flex-col gap-1">
-              {toolSections.map((section) =>
-                section.tools.length === 1 ? (
-                  <li key={section.name}>
-                    <Link href={section.tools[0].href} onClick={() => setOpen(false)} className={`${MOBILE_ITEM} px-3`}>
-                      {section.name}
-                    </Link>
-                  </li>
-                ) : (
-                  <li key={section.name} className="mt-2">
-                    <p className="px-3 pb-1 text-xs font-semibold uppercase text-red-700">{section.name}</p>
-                    <ul className="flex flex-col gap-1">
-                      {section.tools.map((tool) => (
-                        <li key={tool.href}>
-                          <Link href={tool.href} onClick={() => setOpen(false)} className={`${MOBILE_ITEM} pl-6 pr-3`}>
-                            {tool.name}
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </li>
-                )
-              )}
+              {toolSections.map((section) => (
+                <li key={section.name} className="mt-2 first:mt-0">
+                  <p className="px-3 pb-1 text-xs font-semibold uppercase text-red-700">{section.name}</p>
+                  <ul className="flex flex-col gap-1">
+                    {section.tools.map((tool) => (
+                      <li key={tool.href}>
+                        <Link href={tool.href} onClick={() => setOpen(false)} className={`${MOBILE_ITEM} pl-6 pr-3`}>
+                          {tool.name}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
             </ul>
           </nav>
         </>

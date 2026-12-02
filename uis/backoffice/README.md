@@ -86,7 +86,7 @@ How it works:
 
 1. Create its route in `app/(protegido)/<tool>/`, so it requires a session. The group does not change the URL.
 2. Put its own files in `components/<tool>/` and `lib/<tool>/`. Reusable pieces stay directly in `components/`.
-3. Add an entry to `lib/tools.ts`, inside its section in `toolSections`. The home page and navigation are generated from that list: a section with a single tool is a direct link in the header; one with several is a dropdown (`components/NavDropdown.tsx`).
+3. Add an entry to `lib/tools.ts`, inside its section in `toolSections`. The home page and navigation are generated from that list: in the desktop header, a section with a single tool is a direct link and one with several is a dropdown (`components/NavDropdown.tsx`); in the mobile menu (`components/MobileNav.tsx`), every section shows its header with its tools below it.
 
 Internal areas, including training, join this project as tools, not as separate applications. Later on, each `lib/tools.ts` entry may declare the permission it needs, and the list will be filtered with `GET /auth/me`. That filter will only affect the interface: real authorization lives in the API.
 
