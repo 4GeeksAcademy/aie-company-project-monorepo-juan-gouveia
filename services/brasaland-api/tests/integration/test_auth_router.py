@@ -103,6 +103,8 @@ def test_me_returns_email_role_and_profile(api, make_user):
         "id": user.id,
         "email": "ana@brasaland.com",
         "role": "user",
+        # El local de la cuenta (PR 5, D4): una cuenta nueva no tiene.
+        "location_id": None,
         "profile": {"name": "Ana", "phone": "+57 300", "address": "Medellín"},
     }
 

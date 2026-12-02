@@ -1,17 +1,25 @@
 import Button from "@/components/Button";
 import StockLevelBadge from "@/components/inventario/StockLevelBadge";
 import type { IngredientStock } from "@/hooks/useIngredientStock";
-import { FIELD_LABELS, formatQuantity } from "@/lib/inventory-labels";
-import { stockLevel } from "@/lib/inventory-stock-level";
+import { formatQuantity } from "@/lib/inventory-labels";
+import { INHERITED_NEGATIVE_NOTICE, minimumText } from "@/lib/inventory-location";
+import { levelAgainst } from "@/lib/inventory-stock-level";
 
-// Stock actual del ingrediente elegido en los formularios de entrada y salida: "Stock actual: 52 kg"
-// con su nivel.
-export default function StockPanel({ stock, onRetry }: { stock: IngredientStock; onRetry: () => void }) {
+interface StockPanelProps {
+  stock: IngredientStock;
+  onRetry: () => void;
+  // Nombre del local elegido; sin él, el número.
+  locationName: string | null;
+}
+
+// Stock del ingrediente elegido en el local elegido, en los formularios de entrada y salida (PR 5):
+// "Stock en Medellín Centro: 35 kg", su nivel frente al mínimo del local y ese mínimo.
+export default function StockPanel({ stock, onRetry, locationName }: StockPanelProps) {
   if (stock.status === "idle") {
-    return <p className="text-sm text-gray-600">Elige un ingrediente para ver su stock actual.</p>;
+    return <p className="text-sm text-gray-600">Elige el local y el ingrediente para ver el stock de ese local.</p>;
   }
   if (stock.status === "loading") {
-    return <p className="text-sm text-gray-600">Cargando el stock actual...</p>;
+    return <p className="text-sm text-gray-600">Cargando el stock del local...</p>;
   }
   if (stock.status === "error") {
     return (
@@ -23,14 +31,19 @@ export default function StockPanel({ stock, onRetry }: { stock: IngredientStock;
       </div>
     );
   }
-  const { current_stock, unit } = stock.ingredient;
+  const { unit } = stock.ingredient;
+  const { stock: quantity } = stock.location;
   return (
-    <p className="flex flex-wrap items-center gap-2 text-base text-black">
-      <span>
-        <span className="font-semibold text-red-700">{FIELD_LABELS.current_stock}:</span>{" "}
-        <span className="font-semibold">{formatQuantity(current_stock, unit)}</span>
-      </span>
-      <StockLevelBadge level={stockLevel(current_stock, unit)} />
-    </p>
+    <div className="flex flex-col gap-1">
+      <p className="flex flex-wrap items-center gap-2 text-base text-black">
+        <span>
+          <span className="font-semibold text-red-700">Stock en {locationName ?? `el local ${stock.location.location_id}`}:</span>{" "}
+          <span className="font-semibold">{formatQuantity(quantity, unit)}</span>
+        </span>
+        <StockLevelBadge level={levelAgainst(quantity, stock.location.min_quantity)} />
+      </p>
+      <p className="text-xs text-gray-600">Mínimo: {minimumText(stock.location, unit)}.</p>
+      {quantity < 0 && <p className="text-xs text-amber-900">{INHERITED_NEGATIVE_NOTICE}</p>}
+    </div>
   );
 }

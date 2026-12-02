@@ -16,7 +16,7 @@ API central de Brasaland, hecha con FastAPI y organizada por dominios según [`d
 - **Contraseñas (AUTH-03, rama `feature/password-reset`):** restablecimiento por correo (Resend) y cambio con la sesión iniciada. Ver [Restablecimiento y cambio de contraseña](#restablecimiento-y-cambio-de-contraseña).
 - **Gestor de incidencias (rama `feature/incident-manager`):** alta, listado con filtros, detalle, cambio de estado y métricas. Ver [Gestor de incidencias centralizado](#gestor-de-incidencias-centralizado).
 - **Telemetría (ramas `feature/telemetry-capture` y `feature/telemetry-storage`):** `POST /telemetry/events` valida cada evento de los lotes del backoffice por separado, guarda los válidos en la tabla `telemetry_events` de Supabase con un solo INSERT por lote y responde `{"received", "stored", "rejected"}`. Ver [Receptor de telemetría](#receptor-de-telemetría-post-telemetryevents).
-- **Rutas protegidas (AUTH-01):** todas las rutas exigen un token válido salvo `POST /auth/login`, `POST /users` (registro), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (las tres de AUTH-03), `GET /health` y `POST /telemetry/events` (receptor de telemetría). Eso incluye las 7 de `incidents` (2 del analizador y 5 del gestor) las 6 de `suppliers` y las 6 de `inventory`, que se protegen al registrar sus routers en `main.py`. Una prueba recorre el esquema OpenAPI y falla si una ruta nueva queda sin proteger por olvido.
+- **Rutas protegidas (AUTH-01):** todas las rutas exigen un token válido salvo `POST /auth/login`, `POST /users` (registro), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (las tres de AUTH-03), `GET /health` y `POST /telemetry/events` (receptor de telemetría). Eso incluye las 7 de `incidents` (2 del analizador y 5 del gestor) las 6 de `suppliers` y las 9 de `inventory` (las 6 del briefing, `GET /price-alerts` y el `PUT` y el `DELETE` de los mínimos por local), que se protegen al registrar sus routers en `main.py`. Una prueba recorre el esquema OpenAPI y falla si una ruta nueva queda sin proteger por olvido.
 - **Almacenamiento:**
   - El último análisis de incidentes se guarda en memoria y se pierde al reiniciar la API.
   - Los proveedores y las incidencias del gestor se guardan en un archivo TinyDB, `storage/brasaland-db.json`, que se conserva entre reinicios. Cada uno tiene su tabla, y comparten un bloqueo por archivo. TinyDB es provisional hasta que exista Postgres con ORM.
@@ -39,6 +39,7 @@ uv sync --extra dev                                 # crea .venv e instala lo fi
 cp .env.example .env                                # y rellena SECRET_KEY y DATABASE_URL (ver abajo)
 uv run seed                                         # carga los proveedores del briefing (opcional)
 uv run create-admin                                 # crea el primer administrador (necesario para la semilla del inventario)
+uv run set-location ana@brasaland.com 3            # asigna su local a una cuenta (gerentes y usuarios lo necesitan para registrar órdenes)
 uv run --env-file .env seed-inventory               # carga en Supabase el inventario del briefing
 uv run --env-file .env uvicorn app.main:app --reload --port 8000
 ```
@@ -80,20 +81,24 @@ La API **no arranca** si falta `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` o `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov y httpx
-uv run pytest          # las 926 pruebas
+uv run pytest          # las 1426 pruebas
 uv run pytest --cov    # con cobertura de app/
 ```
 
-El plan de pruebas, las suites, los comandos por suite, la cobertura y los bugs encontrados están en [TESTING.es.md](./TESTING.es.md). Las 926 pruebas se reparten así:
+El plan de pruebas, las suites, los comandos por suite, la cobertura y los bugs encontrados están en [TESTING.es.md](./TESTING.es.md). Las 1426 pruebas se reparten así:
 
 - **Unitarias de autenticación (147, `tests/auth/`, ticket AUTH-088):** la lógica de los 15 endpoints de `auth`, `users` y `profiles` y de los tokens, sin HTTP: camino feliz, caso límite y modo de fallo de cada uno. Con ellas solas, la cobertura de autenticación es del 88 %.
-- **Unitarias de proveedores e incidencias (101, `tests/suppliers/` y `tests/incidents/`, ticket API-042):** la lógica de los 6 endpoints de proveedores y los 5 del gestor de incidencias, sin HTTP, con los tres niveles de cada uno. Con ellas solas, la cobertura de los dos dominios es del 84 %.
-- **Inventario (80, `tests/inventory/`, Hito 5):** modelos (tablas, FK y SKU único aplicados por la base), schemas con los valores del briefing, los endpoints y el servicio sin HTTP (stock calculado, 400 sin escritura, `user_uuid` del usuario autenticado), la semilla y el recuento de consultas (sin N+1). Con las de integración y las de la conexión SQL, la cobertura del dominio es del 97 %.
-- **Integración HTTP (334, `tests/integration/`, marker `integration`):** el contrato con el backoffice. Cada endpoint de autenticación, de proveedores, de incidencias y de inventario a través de HTTP (login en JSON y en formulario, subida del CSV, códigos de estado, formato de error y cabeceras), y las 13 rutas de `incidents` y `suppliers`, que responden 401 sin token, con un token mal formado, sin firma, caducado o firmado con otra clave. Ninguna ruta queda abierta salvo las públicas declaradas. La guarda de serialización (`test_response_models.py`) exige que toda respuesta JSON sea un modelo con nombre (salvo la exportación CSV), que ninguna respuesta lleve contraseñas, hashes ni tokens de restablecimiento, y que los flujos de auth no devuelvan el email salvo `GET /auth/me` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
-- **`core` (81):** la configuración desde el entorno (la API no arranca sin clave ni sin `DATABASE_URL`), la conexión SQL (sesión por petición y driver psycopg2), el hash de contraseñas y los tokens, el envío de correo y las cabeceras de los errores.
+- **Unitarias de proveedores e incidencias (106, `tests/suppliers/` y `tests/incidents/`, ticket API-042):** la lógica de los 6 endpoints de proveedores y los 5 del gestor de incidencias, sin HTTP, con los tres niveles de cada uno. Con ellas solas, la cobertura de los dos dominios es del 84 %.
+- **Inventario (143, `tests/inventory/`, Hito 5 y posteriores):** modelos (tablas, FK y SKU único aplicados por la base), schemas con los valores del briefing, los endpoints y el servicio sin HTTP (stock calculado, 400 sin escritura, `user_uuid` del usuario autenticado), la semilla y el recuento de consultas (sin N+1); y, de tareas posteriores, las alertas de precio y el stock y los mínimos por local (PR 5). Con las de integración y las de la conexión SQL, la cobertura del dominio es del 97 %.
+- **Integración HTTP (530, `tests/integration/`, marker `integration`):** el contrato con el backoffice. Cada endpoint de autenticación, de proveedores, de incidencias y de inventario a través de HTTP (login en JSON y en formulario, subida del CSV, códigos de estado, formato de error y cabeceras), y las 13 rutas de `incidents` y `suppliers`, que responden 401 sin token, con un token mal formado, sin firma, caducado o firmado con otra clave. Ninguna ruta queda abierta salvo las públicas declaradas. La guarda de serialización (`test_response_models.py`) exige que toda respuesta JSON sea un modelo con nombre (salvo la exportación CSV), que ninguna respuesta lleve contraseñas, hashes ni tokens de restablecimiento, y que los flujos de auth no devuelvan el email salvo `GET /auth/me` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **`core` (118):** la configuración desde el entorno (la API no arranca sin clave ni sin `DATABASE_URL`), la conexión SQL (sesión por petición y driver psycopg2), el hash de contraseñas y los tokens, el envío de correo y las cabeceras de los errores.
 - **`incidents` (51, `tests/domains/`):** el servicio del analizador del CSV y el gestor de incidencias (modelo con los valores exactos y repositorio: ciclo de vida, filtros, `/summary` y el seed sin duplicados). Las reglas del CSV también las prueba el script de consola (`scripts/incident-report/`).
 - **`suppliers` (67, `tests/domains/`):** el modelo con los valores del briefing, el seeder y el repositorio (incluida la escritura desde dos procesos).
-- **`users`, `profiles` y `auth` (65, `tests/domains/`):** modelos, repositorios (incluida la escritura desde otro proceso), el servicio de usuarios y `uv run create-admin`.
+- **`users`, `profiles` y `auth` (82, `tests/domains/`):** modelos, repositorios (incluida la escritura desde otro proceso), el servicio de usuarios, `uv run create-admin` y `uv run set-location`.
+- **Telemetría (129, `tests/telemetry/`):** el catálogo de eventos generado desde los esquemas, los modelos, la validación por evento y el guardado del receptor, y el informe técnico (periodo, análisis con Pandas y contrato de la tarea).
+- **Reporte de negocio (23, `tests/reporting/`):** los endpoints de `/reporting` (KPIs semanales, última corrida y disparo manual), con Prefect simulado.
+- **Cola de tareas (20, `tests/tasks/`):** `TaskQueue` sin HTTP (deduplicación y los estados que el router no alcanza), con Redis y Celery simulados.
+- **Locales (10, `tests/locations/`):** la migración 004 y `GET /api/v1/locations` (las 14 filas, los códigos del gestor de incidencias, la caché y el 503 sin la tabla).
 
 Cada prueba usa bases TinyDB temporales, un SQLite temporal en lugar de Supabase (con las claves foráneas activadas) y su propia configuración, así que no toca `storage/` ni Supabase, ni depende del `.env`.
 
@@ -129,6 +134,7 @@ app/
     │   ├── service.py      # Crear, obtener por ID o email, actualizar, eliminar y autenticar
     │   ├── router.py       # Endpoints de /users
     │   ├── create_admin.py # `uv run create-admin`
+    │   ├── set_location.py # `uv run set-location <email> <1-14|ninguno>`
     │   ├── exceptions.py   # DuplicateEmailError
     │   └── dependencies.py # Inyección del almacenamiento
     ├── profiles/
@@ -148,7 +154,9 @@ app/
     ├── inventory/
     │   ├── models.py       # Modelos ORM (SQLModel): Ingredient, IngredientEntry, IngredientExit
     │   ├── schemas.py      # Schemas Pydantic de petición y respuesta, separados de los modelos
-    │   ├── service.py      # Stock calculado en SQL, rechazo de stock negativo y listados sin N+1
+    │   ├── service.py      # Stock calculado en SQL (total y por local), rechazo de stock negativo por local y listados sin N+1
+    │   ├── thresholds.py   # Mínimos por local: el de la unidad o el configurado en stock_thresholds (migración 008)
+    │   ├── price_alerts.py # Alertas de precio: eventos ingredient_price_variance_detected con los nombres del producto y del proveedor
     │   ├── router.py       # Endpoints de /inventory
     │   ├── cache.py        # Caché de GET /products (60 s) y GET /orders (5 min); las escrituras la limpian
     │   └── seed.py         # Datos semilla del briefing (`uv run seed-inventory`)
@@ -235,7 +243,7 @@ Registro y seguimiento de incidencias desde el backoffice (rama `feature/inciden
 | Método y ruta | Respuesta | Errores |
 |---|---|---|
 | `POST /api/v1/incidents` | 201 con la incidencia | 400 `invalid_request` (con `details`) |
-| `GET /api/v1/incidents` | 200 con la lista, de la más reciente a la más antigua. Cada fila (`IncidentListItem`) trae todos los campos salvo `updated_at`, que solo devuelve el detalle. Filtros opcionales `status`, `origin`, `branch` y `category`, combinables | 400 si un filtro no es válido |
+| `GET /api/v1/incidents` | 200 con la lista, de la más reciente a la más antigua. Cada fila (`IncidentListItem`) trae todos los campos salvo `updated_at`, que solo devuelve el detalle. Filtros opcionales `status`, `origin`, `branch` y `category`, combinables. Paginación opcional: `limit` (1–200) y `offset` (≥ 0); sin `limit` devuelve todas. La cabecera `X-Total-Count` lleva siempre el número de incidencias que cumplen los filtros | 400 si un filtro, `limit` u `offset` no es válido |
 | `GET /api/v1/incidents/summary` | 200 con `total`, `by_status`, `by_category`, `by_origin` y `by_branch`; cada desglose incluye todos los valores, también en 0 | — |
 | `GET /api/v1/incidents/{id}` | 200 con la incidencia | 404 `incident_not_found` |
 | `PATCH /api/v1/incidents/{id}/status` | 200 con la incidencia; cambia solo `status` y `updated_at` | 400 `invalid_transition` (el mensaje dice a qué estados se puede pasar) o `invalid_request`; 404 |
@@ -301,7 +309,8 @@ Los nombres de entidades y campos son exactamente los del briefing. Los modelos 
 | `IngredientEntry` (`ingredient_entries`) | `id`, `ingredient_id` (FK), `quantity`, `supplier_name`, `unit_cost`, `location_id`, `created_at`, `user_uuid` | `quantity` > 0; `unit_cost` > 0, obligatorio, en la moneda del país del ingrediente (COP o USD); `location_id` de 1 a 14 (no es FK) |
 | `IngredientExit` (`ingredient_exits`) | `id`, `ingredient_id` (FK), `quantity`, `reason`, `waste_reason`, `location_id`, `created_at`, `user_uuid` | `reason`: `consumption` o `waste`; `waste_reason` (`expired`, `kitchen_error` o `theft_suspected`) es obligatorio en las mermas y no se admite en los consumos (422 en el campo) |
 
-- **`current_stock`** = suma de las entradas − suma de las salidas del ingrediente, calculado por la base de datos en cada lectura. El alcance es global por ingrediente: `location_id` se guarda, pero no parte el stock.
+- **`current_stock`** = suma de las entradas − suma de las salidas del ingrediente **en todos los locales**, calculado por la base de datos en cada lectura: la regla 1 del briefing, sin cambios.
+- **Stock por local** (PR 5, brecha B3 del plan de telemetría): `stock_by_location` reparte ese total por `location_id`, cada local con su mínimo. Lo operativo es por local: una salida solo puede usar el stock de su local (ver [Stock y mínimos por local](#stock-y-mínimos-por-local)). Revierte la decisión D7 del Hito 5 en la regla 2.
 - **`user_uuid`** es el `id` de TinyDB del usuario autenticado; lo pone la API a partir del token. Enviarlo en el cuerpo da 422. No es FK: los usuarios no se replican en Supabase.
 - **`created_at`** lo pone la API, en UTC.
 - **`unit_cost` y `waste_reason`** (captura de telemetría, brechas B5 y B6 del [plan](../../docs/telemetry/telemetry-plan.md)): las respuestas los devuelven como `null` en las órdenes anteriores. En una base que ya existía, `create_all` no añade estas columnas: hay que ejecutar una vez [`migrations/001_inventory_unit_cost_waste_reason.sql`](./migrations/001_inventory_unit_cost_waste_reason.sql) en el SQL Editor de Supabase **antes** de arrancar la API con este código.
@@ -313,12 +322,39 @@ Todos exigen token. El router tiene el prefijo `/inventory` y se monta bajo `/ap
 
 | Método y ruta | Uso | Respuestas |
 |---|---|---|
-| `GET /api/v1/inventory/products` | Ingredientes con `current_stock`; `?country=CO` o `US` filtra por mercado | 200, 422 |
+| `GET /api/v1/inventory/products` | Ingredientes con `current_stock` (total) y `stock_by_location`; `?country=CO` o `US` filtra por mercado; `?location_id=1`–`14` deja los ingredientes del país de ese local, con su stock y su mínimo | 200, 422, 503 |
 | `POST /api/v1/inventory/products` | Crea un ingrediente; nace con stock 0 | 201, 409 `duplicate_sku`, 422 |
-| `GET /api/v1/inventory/products/{id}` | Un ingrediente con su stock actual | 200, 404 `ingredient_not_found` |
+| `GET /api/v1/inventory/products/{id}` | Un ingrediente con su stock actual (total y por local); `?location_id` para un local | 200, 404 `ingredient_not_found`, 422, 503 |
 | `POST /api/v1/inventory/orders/inbound` | Registra una entrega de proveedor (`IngredientEntry`) | 201, 404, 422, 503 |
-| `POST /api/v1/inventory/orders/outbound` | Registra un consumo o una merma (`IngredientExit`) | 201, **400 `insufficient_stock`**, 404, 422, 503 |
-| `GET /api/v1/inventory/orders` | `{"inbound": [...], "outbound": [...]}` de la más reciente a la más antigua. Cada orden lleva una proyección plana de su ingrediente (`ingredient_id`, `ingredient_name`, `ingredient_sku`, `ingredient_unit`) y el `user_uuid`, sin objeto anidado; los dos `POST` devuelven la misma forma | 200 |
+| `POST /api/v1/inventory/orders/outbound` | Registra un consumo o una merma (`IngredientExit`) con el stock de su local; el 201 añade el stock de ese local antes y después y su mínimo | 201, **400 `insufficient_stock`**, 404, 422, 503 |
+| `GET /api/v1/inventory/orders` | `{"inbound": [...], "outbound": [...]}` de la más reciente a la más antigua. Cada orden lleva una proyección plana de su ingrediente (`ingredient_id`, `ingredient_name`, `ingredient_sku`, `ingredient_unit`) y el `user_uuid`, sin objeto anidado; los dos `POST` devuelven la misma forma. Filtros y paginación opcionales (ver [Filtros y páginas del historial](#filtros-y-páginas-del-historial)); sin ellos, todas las órdenes | 200, 422 |
+| `GET /api/v1/inventory/price-alerts` | Alertas de precio de los últimos 7, 30 o 90 días, con los nombres del producto y del proveedor; **solo `admin` y `manager`** (ver [Alertas de precio](#alertas-de-precio-get-apiv1inventoryprice-alerts)) | 200, 403, 422 |
+
+### Filtros y páginas del historial
+
+`GET /orders` admite estos parámetros de consulta opcionales, combinables:
+
+| Parámetro | Efecto |
+|---|---|
+| `type` | `inbound` (solo entradas) o `outbound` (solo salidas) |
+| `q` | Texto en el nombre o el SKU del ingrediente, sin distinguir mayúsculas ni tildes (`platano` encuentra "Plátano maduro", como buscaba el historial del backoffice en el navegador); `%` y `_` se buscan tal cual. En blanco se ignora. Hasta 120 caracteres |
+| `ingredient_id` | Solo las órdenes de ese ingrediente (un ID que no existe devuelve listas vacías, no 404). La telemetría usa `?ingredient_id=X&type=inbound` |
+| `limit` | 1–200. Sin él, todas las órdenes que cumplen los filtros, como pide el briefing del Hito 5 |
+| `offset` | ≥ 0; 0 por defecto |
+
+- **Una página sobre las dos listas:** la página se corta sobre entradas y salidas juntas, de la más reciente a la más antigua (con el mismo `created_at`, primero las entradas y luego el `id` más alto), y se reparte en `inbound` y `outbound`. Una página de 50 puede tener, por ejemplo, 30 entradas y 20 salidas. El cuerpo conserva su forma.
+- **`X-Total-Count`:** siempre presente, con el número de órdenes (entradas más salidas) que cumplen los filtros, sin contar `limit` ni `offset`. Está declarada en el esquema OpenAPI.
+- **Fuera de rango:** 422 `invalid_request` con el parámetro en `details`, como el resto del inventario.
+- **Paginación por desplazamiento:** si se registra una orden entre dos páginas, la siguiente puede repetir una fila; el cliente descarta las repetidas por tipo e `id`.
+
+### Alertas de precio (`GET /api/v1/inventory/price-alerts`)
+
+Para Compras (Lucía): qué productos tuvieron un coste anómalo y de qué proveedor. **Solo `admin` y `manager`** (`require_manager_or_admin`, como las lecturas de `/reporting`); cualquier otro rol recibe 403 `forbidden`. Es una lectura fuera del briefing del Hito 5 y no cambia el stock.
+
+- **Fuente:** los eventos `ingredient_price_variance_detected` de `telemetry_events`, los mismos que cuenta el reporte semanal (`price_alert_events_count`), así que los dos números cuadran siempre. La regla (más de un 10 % de la media de 90 días del mismo producto y proveedor, con al menos 3 entradas) la aplica el backoffice al registrar una entrada, y es la que muestra el aviso del formulario.
+- **Parámetros:** `environment` (obligatorio: `development`, `staging` o `production`; el backoffice envía el suyo, así que las pruebas no se mezclan con los datos reales), `days` (7, 30 o 90; 30 por defecto), `country` (`CO` o `US`, opcional) y `direction` (`up` por defecto, como el KPI; `down` o `all`). Cualquier otro valor, 422.
+- **Respuesta:** una lista de `PriceAlertRead`, de la más reciente a la más antigua: la entrada (`order_id`, `timestamp`), el local, el país y la moneda, el producto (id, nombre, SKU y unidad), el proveedor (id del directorio y el nombre escrito en la entrada), el coste, la media de 90 días, la variación (positiva si subió) y las entradas de la media. Los nombres salen de un `LEFT JOIN` a `ingredients` e `ingredient_entries`: si la fila ya no existe, la alerta sale igual, con los nombres en `null`. Un evento con `tags` no válidos se salta y queda en el log (`api.inventory`).
+- **Una consulta, sin caché:** una alerta tiene que verse en cuanto se registra la entrada. Con 90 días como máximo no hace falta paginar. Las lecturas de `tags` (`tags["variance_pct"].as_float()`) se traducen a `->>` en PostgreSQL y a `json_extract` en SQLite, solo con `sqlmodel`.
 
 **Local y país.** Cada orden busca su `location_id` en el [catálogo de locales](#catálogo-de-locales-get-apiv1locations): un local solo registra ingredientes de su país (1–9 Colombia, 10–14 Florida). Si no, 422 `location_country_mismatch` (o `unknown_location` si el local falta en el catálogo) con el error en el campo `location_id`, y no se escribe nada; sin la tabla `locations`, 503 `locations_unavailable`. En una salida, el local se comprueba antes que el stock. Las órdenes anteriores a esta regla no se reescriben.
 
@@ -326,17 +362,42 @@ Todos exigen token. El router tiene el prefijo `/inventory` y se monta bajo `/ap
 {"error": {"code": "location_country_mismatch", "message": "Miami Hialeah es un local de US y «Falda de ternera» es un ingrediente de CO. Elige un ingrediente de US u otro local.", "details": [{"field": "location_id", "message": "Miami Hialeah solo registra ingredientes de US."}]}}
 ```
 
-Una salida que dejaría el stock en negativo se rechaza **antes de escribir nada**:
+Una salida que dejaría en negativo **el stock de su local** se rechaza **antes de escribir nada**, aunque otros locales tengan stock. El mensaje nombra el local:
 
 ```json
-{"error": {"code": "insufficient_stock", "message": "Stock insuficiente para el ingrediente 'Falda de ternera'. Disponible: 52, solicitado: 60."}}
+{"error": {"code": "insufficient_stock", "message": "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Laureles. Disponible: 0, solicitado: 3."}}
 ```
 
 La salida bloquea la fila del ingrediente (`SELECT ... FOR UPDATE`) mientras calcula el stock, así que dos salidas simultáneas no pueden gastar el mismo stock. No hay rutas para editar ni borrar ingredientes u órdenes: un `PUT`, `PATCH` o `DELETE` sobre ellas responde 405, y es el rechazo que mide la métrica `direct_stock_edit_rejected` (el backoffice lo provoca con la acción "Ajustar stock").
 
+### Stock y mínimos por local
+
+PR 5 (brecha B3 del plan de telemetría). El KPI de quiebres de stock del briefing cuenta las veces que el stock de un ingrediente **en un local** cayó por debajo de **su mínimo configurado**.
+
+- **`stock_by_location`** en `GET /products` y `GET /products/{id}`: un `LocationStock` por cada local con órdenes de ese ingrediente, ordenados por `location_id`: `location_id`, `stock`, `min_quantity` y `min_source`. Con `?location_id`, solo ese local, con stock 0 si no tiene órdenes.
+- **Mínimo:** el de la unidad (40 kg, 25 litros, 100 unidades; `UNIT_MINIMUMS` en `app/domains/inventory/thresholds.py`), `min_source: "unit"`, salvo que el local haya configurado otro en `stock_thresholds`, `min_source: "configured"`. La tabla solo guarda esas excepciones, así que un ingrediente nuevo tiene mínimo desde el primer día.
+- **Respuesta de la salida:** `POST /orders/outbound` devuelve `IngredientExitCreated`: la salida más `location_stock_before`, `location_stock_after`, `min_quantity` y `min_source`, leídos con la fila del ingrediente bloqueada. El backoffice sabe si la salida cruzó el mínimo sin otra petición. El historial (`GET /orders`) conserva la forma del briefing.
+- **Stock negativo de antes:** mientras la regla comparaba con el total, una salida podía usar el stock de otro local. Esas órdenes se quedan como están, y `stock_by_location` muestra el valor negativo.
+- **Migración:** solo [`migrations/008_stock_thresholds.sql`](./migrations/008_stock_thresholds.sql) crea la tabla, con sus claves foráneas a `ingredients` y `locations` y RLS como la 004; el modelo tiene un registro propio e `init_db` no la crea. **Hay que ejecutarla en el SQL Editor de Supabase antes de arrancar la API con este código:** sin la tabla, `GET /products` y las salidas responden 503 `stock_thresholds_unavailable` y el log (`api.inventory`) pide la migración. Es idempotente.
+- **Consultas:** el listado son tres consultas (cuatro con `location_id`): el total, el stock por local y los mínimos configurados, haya los ingredientes y las órdenes que haya.
+- **Cambiar un mínimo:** `PUT /api/v1/inventory/products/{id}/minimums/{location_id}` con `{"min_quantity": 60}` (> 0, en la unidad del ingrediente) lo fija; `DELETE` sobre la misma ruta lo quita y vuelve a regir el de la unidad (si no había ninguno, no cambia nada). Las dos responden 200 con el `LocationStock` de ese local y limpian la caché del inventario. La fila guarda quién lo cambió por última vez (`updated_by`), que ninguna respuesta devuelve. 404 si el ingrediente no existe; 422 si el local está fuera de rango o es de otro país.
+
+### Quién puede mover el stock de un local
+
+PR 5, decisiones D4 y D5 (brecha B10 del plan de telemetría). Se comprueba antes de leer la base, así que un 403 no dice nada del ingrediente ni del stock.
+
+| Acción | `admin` | `manager` | `user` |
+|---|---|---|---|
+| Registrar una entrada o una salida (`POST /orders/inbound`, `/orders/outbound`) | Cualquier local | Solo el suyo | Solo el suyo |
+| Fijar o quitar un mínimo (`PUT`/`DELETE /products/{id}/minimums/{location_id}`) | Cualquier local | Solo el suyo | Nunca (403 `forbidden`) |
+| Leer productos, órdenes y stock | Sí | Sí | Sí |
+
+- **Otro local:** 403 `location_not_allowed`, con el error en `location_id`: "Tu cuenta solo puede trabajar con el local 2."
+- **Sin local asignado:** 403 `location_not_assigned`, que pide solicitarlo a un administrador. El registro es abierto, así que una cuenta nueva no mueve stock hasta que un admin le da un local.
+
 ### Consultas sin N+1
 
-La API solo usa `sqlmodel` (`select`, `func`, `col`), sin SQLAlchemy directo. `GET /products` es una sola consulta (ingredientes con dos subconsultas que suman entradas y salidas) y `GET /orders` son dos (una por tabla, con un `join` al ingrediente), haya las filas que haya. `tests/inventory/test_queries.py` lo comprueba contando las sentencias SQL.
+La API solo usa `sqlmodel` (`select`, `func`, `col`, `union_all`…), sin SQLAlchemy directo. `GET /products` son tres consultas (los ingredientes con dos subconsultas que suman entradas y salidas para el total, el stock por local y los mínimos configurados; una más con `location_id`, para leer su país) y `GET /orders` son dos, con o sin filtros y páginas: la página (un `UNION ALL` de entradas y salidas, cada una con un `join` al ingrediente) y el total para `X-Total-Count`, haya las filas que haya. `tests/inventory/test_queries.py` lo comprueba contando las sentencias SQL.
 
 ### Caché de lecturas
 
@@ -344,10 +405,14 @@ La API solo usa `sqlmodel` (`select`, `func`, `col`), sin SQLAlchemy directo. `G
 
 | Endpoint | TTL | Por qué |
 |---|---|---|
-| `GET /products` (una entrada por filtro de país) | 60 s | Es la lectura más frecuente y cada una es una ida y vuelta a Supabase (~100 ms) |
-| `GET /orders` | 5 min | Con ~21 000 órdenes tarda ~1,3 s; es de consulta y no decide nada |
+| `GET /products` (una entrada por filtro de país y de local) | 60 s | Es la lectura más frecuente y cada una es una ida y vuelta a Supabase (~100 ms) |
+| `GET /orders` (una entrada por combinación de filtros y página, con su total) | 5 min | Con ~21 000 órdenes, la lista completa tarda ~1,3 s; es de consulta y no decide nada |
 
-- **Invalidación:** cada escritura confirmada (`POST /products`, `/orders/inbound` y `/orders/outbound`) limpia las dos justo después del `commit`. Una salida rechazada no la toca. Si una lectura empezó antes de una escritura, no guarda su resultado.
+- **Tamaño acotado:** `q` es texto libre, así que la caché de órdenes guarda como mucho 256 entradas (`TTLCache(max_entries=...)`); llena, retira primero las caducadas y después las más antiguas. `q` se guarda recortado, en minúsculas y sin tildes, así que `Plátano`, `platano` y ` PLATANO ` comparten entrada.
+
+**Tildes sin extensiones:** la búsqueda quita las tildes de `q` en Python (`fold_text` en `schemas.py`) y la compara con el nombre y el SKU pasados por `lower()` y `replace()` anidados en SQL (`ACCENT_FOLDS` en `service.py`: á, é, í, ó, ú, ü, ñ, ç y sus variantes, en minúscula y mayúscula). No necesita la extensión `unaccent` ni ninguna migración, y se comporta igual en Supabase y en el SQLite de las pruebas.
+
+- **Invalidación:** cada escritura confirmada (`POST /products`, `/orders/inbound` y `/orders/outbound`) limpia las dos, todas las páginas incluidas, justo después del `commit`. Una salida rechazada no la toca. Si una lectura empezó antes de una escritura, no guarda su resultado.
 - **Lo que no ve:** escrituras de otros procesos (scripts, panel de Supabase) o de otros workers. Esas solo aparecen al expirar el TTL. Con un solo proceso de uvicorn, como ahora, no hay más casos.
 - **El stock de una salida nunca sale de la caché:** se recalcula en la base con bloqueo, así que un stock desactualizado en pantalla no permite dejarlo en negativo.
 - **Sin datos por usuario:** las dos respuestas son iguales para cualquier usuario autenticado y el token se comprueba antes de leer la caché.
@@ -404,11 +469,11 @@ Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesi
 | Endpoint | Acceso | Éxito | Errores |
 |---|---|---|---|
 | `POST /api/v1/auth/login` | Público | 200 `{access_token, token_type: "bearer"}` | 401 `invalid_credentials`, 403 `inactive_user`, 415, 422 |
-| `GET /api/v1/auth/me` | Token | 200 con `id`, `email`, `role` y `profile` (`name`, `phone`, `address`, o `null`) | 401, 403 |
+| `GET /api/v1/auth/me` | Token | 200 con `id`, `email`, `role`, `location_id` (o `null`) y `profile` (`name`, `phone`, `address`, o `null`) | 401, 403 |
 | `POST /api/v1/users` | Público (registro) | 201 `{id, message}`: sin email, credenciales ni perfil | 409 `duplicate_email`, 422 (también si se envía `role`) |
 | `GET /api/v1/users` | Solo admin | 200 con la lista | 401, 403 |
 | `GET /api/v1/users/{id}` | La propia cuenta o admin | 200 | 401, 403, 404 `user_not_found` |
-| `PUT /api/v1/users/{id}` | La propia cuenta o admin. `role` e `is_active`, solo admin | 200 | 401, 403, 404, 409, 422 |
+| `PUT /api/v1/users/{id}` | La propia cuenta o admin. `role`, `is_active` y `location_id` (1–14, o `null` para quitarlo), solo admin | 200 | 401, 403, 404, 409, 422 |
 | `DELETE /api/v1/users/{id}` | La propia cuenta o admin | 200 con el usuario eliminado (también borra su perfil) | 401, 403, 404 |
 | `GET /api/v1/profiles/me` | Token | 200 `{name, phone, address}` | 401, 404 `profile_not_found` |
 | `PUT /api/v1/profiles/me` | Token (solo el propio perfil) | 200 `{name, phone, address}` | 401, 404, 422 |
@@ -419,6 +484,7 @@ Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesi
 - **`PUT`:** cambia solo los campos enviados. En los perfiles, `null` vacía un campo.
 - **403 entre usuarios:** un usuario que no es admin recibe 403 al acceder a otra cuenta, exista o no ese ID, para no revelar qué IDs existen.
 - **Primer administrador:** `uv run create-admin` pide el email y la contraseña (sin mostrarla) y crea el admin. Si el email ya existe, lo hace admin y lo reactiva sin cambiar su contraseña. Después, un admin cambia roles con `PUT /users/{id}`.
+- **Local de cada cuenta** (PR 5, brecha B10 del plan de telemetría): `location_id` (1–14) va junto al rol porque es un permiso. Gerentes y usuarios solo registran órdenes del inventario de su local, y sin local no registran ninguna; una cuenta nueva no tiene. Lo asigna un admin con `PUT /users/{id}` (`{"location_id": 3}`, o `null` para quitarlo) o desde la consola con `uv run set-location ana@brasaland.com 3` (`ninguno` lo quita). No cambia el rol ni la contraseña. Ver [Quién puede mover el stock de un local](#quién-puede-mover-el-stock-de-un-local).
 
 ### Restablecimiento y cambio de contraseña
 
@@ -611,7 +677,7 @@ Ejemplo de 422:
 
 ### Comandos de consola
 
-`uv run seed`, `uv run create-admin` y `uv run seed-inventory` escriben el resultado en `stdout` y los errores en `stderr`, sin traceback, y terminan con código 0 si todo va bien y 1 si falla (`create-admin` termina con 130 si se cancela con Ctrl+C). Los dos primeros detectan una base de datos que no se puede abrir, que no es un JSON válido (no se modifica) o que no se puede escribir. `seed-inventory` detecta que falta un administrador o `DATABASE_URL` y los fallos de conexión con Supabase; de estos solo muestra el tipo de error, porque el mensaje del driver puede incluir el host o el usuario de la conexión.
+`uv run seed`, `uv run create-admin`, `uv run set-location` y `uv run seed-inventory` escriben el resultado en `stdout` y los errores en `stderr`, sin traceback, y terminan con código 0 si todo va bien y 1 si falla (`create-admin` termina con 130 si se cancela con Ctrl+C). Los dos primeros detectan una base de datos que no se puede abrir, que no es un JSON válido (no se modifica) o que no se puede escribir. `seed-inventory` detecta que falta un administrador o `DATABASE_URL` y los fallos de conexión con Supabase; de estos solo muestra el tipo de error, porque el mensaje del driver puede incluir el host o el usuario de la conexión.
 
 Los dos muestran la ruta absoluta de la base de datos que usan, a propósito: solo la ve quien opera el servidor, en su propia consola, y como `BRASALAND_DB_PATH` y `AUTH_DB_PATH` pueden apuntar a cualquier sitio, es la forma de confirmar qué archivo se modificó. La API nunca devuelve esa ruta a un cliente.
 

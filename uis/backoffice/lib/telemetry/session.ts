@@ -13,8 +13,9 @@ import { uuidV4 } from "@/lib/telemetry/ids";
 //
 // No hace falta llamar a nada al iniciar o cerrar sesión: se deduce del token en cada evento.
 //
-// El rol (`user_role` de varios eventos) no está en el token: SessionProvider lo guarda con
-// rememberUserRole() cuando valida la sesión con /auth/me, y se olvida con la sesión.
+// El rol (`user_role` de varios eventos) y el local de la cuenta (`location_id` de
+// `direct_stock_edit_rejected`, PR 5) no están en el token: SessionProvider los guarda con
+// rememberUserRole() cuando valida la sesión con /auth/me, y se olvidan con la sesión.
 
 const SESSION_KEY = "brasaland.telemetry_session";
 
@@ -23,6 +24,8 @@ interface StoredSession {
   sub: string;
   startedAt: number;
   role?: Role;
+  // Local de la cuenta (1–14); null si no tiene.
+  locationId?: number | null;
 }
 
 export interface TelemetrySession {
@@ -91,8 +94,15 @@ export function currentUserRole(): Role | null {
   return activeSession(Date.now())?.role ?? null;
 }
 
+// Local de la cuenta de la sesión, o null si no tiene (o aún no se validó).
+export function currentUserLocation(): number | null {
+  return activeSession(Date.now())?.locationId ?? null;
+}
+
 // Lo llama SessionProvider al validar la sesión con /auth/me.
-export function rememberUserRole(role: Role, now: number = Date.now()): void {
+export function rememberUserRole(role: Role, locationId: number | null = null, now: number = Date.now()): void {
   const stored = activeSession(now);
-  if (stored && stored.role !== role) write(storage(), { ...stored, role });
+  if (stored && (stored.role !== role || (stored.locationId ?? null) !== locationId)) {
+    write(storage(), { ...stored, role, locationId });
+  }
 }

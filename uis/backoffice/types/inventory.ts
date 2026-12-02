@@ -8,7 +8,21 @@ export type ExitReason = "consumption" | "waste";
 // Motivo de una merma (brecha B6 del plan de telemetría), con los valores del briefing.
 export type WasteReason = "expired" | "kitchen_error" | "theft_suspected";
 
-// `Ingredient` con su stock calculado (entradas − salidas).
+// De dónde sale el mínimo de un local (PR 5, D3): el de la unidad o uno fijado para ese local.
+export type MinSource = "unit" | "configured";
+
+// Stock de un ingrediente en un local y su mínimo (`LocationStock` de la API). Puede ser negativo en
+// órdenes anteriores al stock por local (decisión D2).
+export interface LocationStock {
+  location_id: number;
+  stock: number;
+  min_quantity: number;
+  min_source: MinSource;
+}
+
+// `Ingredient` con su stock calculado (entradas − salidas). `current_stock` es el total de todos los
+// locales (regla 1 del briefing); `stock_by_location`, el de cada local con órdenes o, si se pidió
+// con `location_id`, solo el de ese local (PR 5, D1).
 export interface Ingredient {
   id: number;
   name: string;
@@ -17,6 +31,7 @@ export interface Ingredient {
   category: Category;
   country: Country;
   current_stock: number;
+  stock_by_location: LocationStock[];
 }
 
 // Cada orden lleva una proyección plana de su ingrediente (id, nombre, SKU y unidad), sin objeto
@@ -48,6 +63,15 @@ export interface IngredientExit extends OrderBase {
   reason: ExitReason;
   // Solo en las mermas; null en los consumos y en mermas anteriores a la brecha B6.
   waste_reason: WasteReason | null;
+}
+
+// 201 de POST /inventory/orders/outbound: la salida y el stock de su local antes y después, con su
+// mínimo (PR 5, D6). El historial (GET /orders) no trae estos campos.
+export interface IngredientExitCreated extends IngredientExit {
+  location_stock_before: number;
+  location_stock_after: number;
+  min_quantity: number;
+  min_source: MinSource;
 }
 
 // Respuesta de GET /inventory/orders: cada lista de la más reciente a la más antigua. Con `limit`,

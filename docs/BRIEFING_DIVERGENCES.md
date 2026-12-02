@@ -781,7 +781,7 @@ Las diferencias son de ubicación, rutas, idioma y lo que el briefing no concret
 | Base de la semilla (D4) | "Tu base de datos de desarrollo local" | El proyecto de Supabase | La consigna lleva los datos de negocio a Supabase, con la cadena en `.env` |
 | SQLAlchemy (D5) | "No uses SQLAlchemy directamente" | La API solo usa `sqlmodel`; el tipo `Engine` se importa bajo `TYPE_CHECKING` y las pruebas usan `sqlalchemy.event` | SQLModel no reexporta el tipo del motor ni los eventos |
 | Mensaje del 400 (D6) | `"Insufficient stock for ingredient '{name}'. Available: {available}, requested: {requested}."` | `{"error": {"code": "insufficient_stock", "message": "Stock insuficiente para el ingrediente '{name}'. Disponible: {available}, solicitado: {requested}."}}` | Formato único de errores y mensajes en español de la API (decisión del desarrollador) |
-| Alcance del stock (D7) | Fórmula global; `location_id` en las órdenes | Stock global por ingrediente; `GET /products?country=CO` o `US` | Es la fórmula del briefing y lo que comprueba el evaluador; `country` cubre la regla 3 |
+| Alcance del stock (D7) | Fórmula global; `location_id` en las órdenes | Stock global por ingrediente; `GET /products?country=CO` o `US`. **Desde el PR 5:** `current_stock` sigue siendo el total, pero la regla 2 compara con el stock del local | Es la fórmula del briefing y lo que comprueba el evaluador; `country` cubre la regla 3 |
 | Forma de `GET /orders` | "Lista todas las entradas y salidas con datos del ingrediente" | `{"inbound": [...], "outbound": [...]}`, de la más reciente a la más antigua | Cada lista con su schema y sus campos propios |
 | Comando de la semilla | No dice cómo | `uv run --env-file .env seed-inventory` | Como `uv run seed` y `uv run create-admin` |
 
@@ -829,7 +829,7 @@ El briefing da el texto exacto en inglés. La API devuelve todos los errores con
 
 ### 7. Stock global y filtro por país
 
-La consigna pide acotar el stock "por cualquier clave de partición que defina tu BRIEFING". El briefing define la fórmula por ingrediente, sin partición, y guarda `location_id` sin hacerlo FK. El desarrollador eligió el stock global: la salida se compara con el stock total del ingrediente. La regla 3 ("usa `country` para filtrar por mercado") se cubre con `GET /inventory/products?country=CO` (o `US`).
+La consigna pide acotar el stock "por cualquier clave de partición que defina tu BRIEFING". El briefing define la fórmula por ingrediente, sin partición, y guarda `location_id` sin hacerlo FK. El desarrollador eligió el stock global: la salida se compara con el stock total del ingrediente. La regla 3 ("usa `country` para filtrar por mercado") se cubre con `GET /inventory/products?country=CO` (o `US`). **Actualizado en el PR 5 (2026-12-02):** ver [Stock y mínimos por local](#stock-y-mínimos-por-local-pr-5). La regla 2 pasó a comparar con el stock del local de la salida; `current_stock` sigue siendo el total.
 
 ### 8. Decisiones de funcionamiento
 
@@ -860,7 +860,7 @@ Ejecutado el 14 de noviembre de 2026. La verificación en vivo usó la API en lo
 | Endpoints agrupados bajo `/inventory` con un `APIRouter` dedicado | `test_router_exposes_exactly_the_six_briefing_routes_and_none_to_edit_stock` | Exactamente las 6 rutas del briefing bajo `/api/v1/inventory` |
 | FK declaradas a la entidad del briefing | Inspección de las tablas en Supabase; `test_database_rejects_order_of_missing_ingredient` | `ingredient_entries` e `ingredient_exits` con FK a `ingredients(id)`; la base rechaza un `ingredient_id` inexistente |
 | `current_stock` se calcula; ningún endpoint lo modifica | En vivo: `PATCH` y `PUT /products/1`; `current_stock` en el alta | 405; `current_stock` en el cuerpo da 422; `ingredients` no tiene columna de stock |
-| El cálculo respeta el alcance del briefing | `test_stock_is_global_across_locations` | Stock global por ingrediente (D7) |
+| El cálculo respeta el alcance del briefing | `test_current_stock_is_the_total_of_all_locations` (antes `test_stock_is_global_across_locations`) | `current_stock` es el total de todos los locales (D7); desde el PR 5, además, el reparto por local y la regla 2 por local |
 | Salida que supera el stock: 400 antes de escribir | En vivo: salida de 60 kg de Falda de ternera | 400 `insufficient_stock` con el mensaje; el stock sigue en 52 y no hay orden nueva |
 | Cada orden guarda el `user_uuid` del creador autenticado | `test_each_order_stores_the_uuid_of_the_user_who_sent_it`; en vivo, `GET /orders` | El `id` de TinyDB del usuario de cada token; enviarlo en el cuerpo da 422 |
 | `models.py` y `schemas.py` separados; ningún endpoint devuelve un objeto SQLModel | `test_orm_models_are_not_response_schemas`; `test_orders_list_has_ingredient_data_and_only_schema_fields` | Los schemas no heredan de SQLModel; las respuestas solo tienen los campos del schema |
@@ -1278,7 +1278,7 @@ El briefing pide `location_id`, `country`, `product_id`, `product_category`, `qu
 
 Son obligatorias en los otros 5 eventos obligatorios. En este son opcionales y se rellenan cuando la petición los trae. La brecha B10 propone asignar un local a cada cuenta para atribuir siempre el intento al local de quien lo hace, que es la decisión que pide el briefing.
 
-**Coste:** hasta cerrar B10, los intentos sobre `/products/{id}` no se pueden agregar por local.
+**Coste:** hasta cerrar B10, los intentos sobre `/products/{id}` no se pueden agregar por local. **Cerrada en el PR 5 (2026-12-02):** si la petición no trae local, el evento lleva el de la cuenta.
 
 ### 3. Pull Request contra la rama anterior
 
@@ -1306,7 +1306,7 @@ Las decisiones (C1 a C9) se tomaron con el desarrollador el 19 de noviembre de 2
 | Campos de `TelemetryEvent` | 8 campos del envelope | Los 8, más `source` y `environment` | Son parte del envelope aprobado en el plan |
 | Motivos de `login_failed` | `invalid_credentials`, `session_expired`, `network_error` | `invalid_credentials`, `inactive_user`, `network_error`; la sesión caducada es `session_expired` | Un intento de login no caduca; la cuenta desactivada sí es un motivo real |
 | Alcance | "Cada evento de tu catálogo" / "tantas como te alcance el día" | 34 de 44; 10 esperan al emisor de la API | Sin control en el backoffice o con datos que solo tiene el servidor |
-| Datos provisionales de los obligatorios | Mínimos por local, país del local, id del proveedor | Umbral de stock bajo por unidad sobre el stock global; país del ingrediente; id del directorio por nombre | Brechas B3, B7 y B8 del plan, abiertas |
+| Datos provisionales de los obligatorios | Mínimos por local, país del local, id del proveedor | Umbral de stock bajo por unidad sobre el stock global; país del ingrediente; id del directorio por nombre | Brechas B3, B7 y B8 del plan, abiertas entonces (B3 se cerró en el PR 5) |
 | `direct_stock_edit_rejected` | Un usuario intenta modificar el stock directamente | Acción "Ajustar stock" que envía el cambio real y recibe el 405 | El backoffice no tenía ninguna forma de intentarlo |
 | `sessionId` | "Generado al login y guardado en memoria de sesión" | Creado al iniciar sesión y guardado en `sessionStorage` | En memoria, cada recarga sería una sesión nueva |
 | Huella de `frontend_error_captured` | Plan: SHA-256 truncado | FNV-1a de 64 bits | `crypto.subtle` no existe sin HTTPS |
@@ -1362,7 +1362,7 @@ La sección 13.4 del plan los lista con su motivo, y la 13.6 dice dónde se capt
 ### 7. Valores provisionales en las métricas obligatorias
 
 Para emitir los 6 obligatorios sin inventar datos se cerraron las brechas B5 y B6: el coste unitario de las entradas y el motivo de la merma. Las dos columnas se añaden en Supabase con `services/brasaland-api/migrations/001_inventory_unit_cost_waste_reason.sql`. Tres brechas siguen abiertas y se cubren con lo que ya existe:
-- **B3, mínimos por local:** `stock_threshold_triggered` usa el umbral de stock bajo del backoffice por unidad (40 kg, 25 litros, 100 unidades) sobre el stock global del producto.
+- **B3, mínimos por local:** `stock_threshold_triggered` usa el umbral de stock bajo del backoffice por unidad (40 kg, 25 litros, 100 unidades) sobre el stock global del producto. **Cerrada en el PR 5:** desde la 2.0.0, stock y mínimo del local.
 - **B7, entidad de locales:** `country` y `currency` salen del país del ingrediente. Por eso una orden de un ingrediente de Estados Unidos registrada en el local 1 sale con `country: "US"`.
 - **B8, id del proveedor en la entrada:** `supplier_id` se busca en el directorio por el nombre elegido, que es único.
 
@@ -1642,7 +1642,7 @@ Las decisiones (P1 a P6) se tomaron con el desarrollador el 20 de noviembre de 2
 | Catálogo de locales | No lo menciona | Tabla `locations` (migración 004), validación del país en el inventario y local primero en el backoffice | `location_id` era un entero sin sede ni país; sin catálogo no hay `country` fiable por local |
 | Coste de una merma sin `unit_cost` | Suma de los costes de la semana | Cuenta con coste 0 y se registra en el log | Las mermas 1.0.0 no traen coste, y no se inventa |
 | Alertas de precio | "subió de forma anómala" | Solo `variance_pct > 0`; las bajadas se descartan y se cuentan en el log | El evento se emite con subidas y con bajadas |
-| Quiebre de stock | "cayó por debajo del mínimo configurado" en un local | Umbral provisional por unidad sobre el stock global (brecha B3) | No existen mínimos ni stock por local |
+| Quiebre de stock | "cayó por debajo del mínimo configurado" en un local | Umbral provisional por unidad sobre el stock global (brecha B3); **desde el PR 5**, el mínimo del local sobre el stock del local | No existían mínimos ni stock por local |
 | `outbound_order_created` | En la tabla de fuentes, como contexto | No se extrae en la v1 | No alimenta ningún KPI ni ninguna columna |
 | Entorno de los eventos | Sin especificar | Solo `environment = production`, configurable | Riesgo R7 del plan de telemetría: los datos de prueba no entran en los indicadores |
 | Locales sin actividad | Sin especificar | Una fila con ceros para cada uno de los 14 locales y cada semana | Una semana sin actividad debe distinguirse de una semana sin calcular |
@@ -1673,7 +1673,7 @@ El briefing da por hecho que cada local tiene un `country` y una `currency`. Has
 - en el backoffice, el local primero en los formularios del inventario, con solo los ingredientes de su país;
 - `country` y `currency` del local en los eventos del inventario.
 
-Las 3 órdenes de prueba que incumplían la regla se conservan (las tablas del inventario no se reescriben). El local asignado a cada cuenta (brecha B10) queda para una tarea propia.
+Las 3 órdenes de prueba que incumplían la regla se conservan (las tablas del inventario no se reescriben). El local asignado a cada cuenta (brecha B10) queda para una tarea propia (hecha en el PR 5).
 
 **Coste:** trabajo fuera del documento de diseño, en cuatro commits propios.
 
@@ -1689,7 +1689,7 @@ El briefing define la frecuencia de alertas de precio como las veces que el cost
 
 ### 6. El quiebre de stock usa el umbral provisional
 
-El briefing cuenta las veces que el stock de un ingrediente "en un local" cayó por debajo del "mínimo configurado". No existen mínimos por local ni stock por local (brecha B3, decisión D7 del Hito 5): `stock_threshold_triggered` se emite cuando el stock global del producto cruza el umbral de stock bajo de su unidad (40 kg, 25 litros o 100 unidades), y se asigna al local de la salida que provocó el cruce. El pipeline lo cuenta tal como llega y el diseño documenta la limitación (§8). Los mínimos y el stock por local son una tarea propia; al cerrarla, la versión del evento subirá para distinguir las semanas medidas con cada criterio.
+El briefing cuenta las veces que el stock de un ingrediente "en un local" cayó por debajo del "mínimo configurado". No existen mínimos por local ni stock por local (brecha B3, decisión D7 del Hito 5): `stock_threshold_triggered` se emite cuando el stock global del producto cruza el umbral de stock bajo de su unidad (40 kg, 25 litros o 100 unidades), y se asigna al local de la salida que provocó el cruce. El pipeline lo cuenta tal como llega y el diseño documenta la limitación (§8). Los mínimos y el stock por local son una tarea propia; al cerrarla, la versión del evento subirá para distinguir las semanas medidas con cada criterio. **Resuelto en el PR 5 (2026-12-02):** `stock_threshold_triggered` 2.0.0 mide el stock del local contra su mínimo; el pipeline la cuenta sin cambios.
 
 **Coste:** `stockout_events_count` es una aproximación hasta entonces.
 
@@ -2138,3 +2138,53 @@ En Docker (`api`, `celery-worker`, `flower` y `redis`) contra Supabase, el 25 de
 | Worker como proceso independiente, documentado en el README del monorepo | ✅ | Servicio `celery-worker` de Compose; la API nunca importa el código de las tareas. README raíz, "Cola de tareas: levantar y detener el worker" |
 | Log por tarea con `task_id`, intento, estado y duración; el error completo en los fallos | ✅ | `services/tasks/logs.py` (señales de Celery): una línea por estado con `task_id`, `attempt` y `duration_ms`, y el traceback en `failure`; nunca los argumentos |
 | Toda tarea tiene timeout; ACK solo tras éxito | ✅ | Límites de 60 y 90 s; `task_acks_late` y `reject_on_worker_lost` (la reentrega tras el `SIGKILL` lo demuestra) |
+
+## Stock y mínimos por local (PR 5)
+
+Rama `feature/stock-by-location` (2026-12-02): brechas B3 y B10 del plan de telemetría. Decisiones del desarrollador D1–D9 en `memory-bank/progress.md`. El briefing del Hito 5 define el stock con una fórmula por ingrediente y guarda `location_id` sin partir el stock (decisión D7); el KPI de quiebres del pipeline, en cambio, cuenta las veces que el stock **de un local** cae por debajo de **su mínimo configurado**.
+
+| Tema | Briefing | Implementación | Motivo |
+|---|---|---|---|
+| Regla 2 (salida que deja stock negativo) | Compara con el stock del ingrediente | Compara con el stock del ingrediente **en el local de la salida** | Una cocina no puede consumir lo que está en otro local |
+| `current_stock` | Neto de entradas y salidas del ingrediente | Sin cambios: el total de todos los locales | Es la regla 1 y lo que comprueba el evaluador |
+| Stock por local | No existe | `stock_by_location` en `GET /products` y `/products/{id}`, y `?location_id` | Lo operativo es por local (D1) |
+| Mensaje del 400 | "…for ingredient '{name}'. Available…" | "…para el ingrediente '{name}' **en {local}**. Disponible…" | El disponible es el del local; sin el nombre, el número no se entiende |
+| Rutas | 6 del inventario | 9: las 6, `GET /price-alerts` (PR 4) y `PUT`/`DELETE /products/{id}/minimums/{location_id}` | Mínimos configurables por local (D3, D5); ninguna cambia el stock |
+| Respuesta de `POST /orders/outbound` | La salida | La salida más el stock del local antes y después y su mínimo | El backoffice sabe si cruzó el mínimo sin otra llamada (D6) |
+| Quién registra órdenes | Cualquier usuario autenticado | Gerentes y usuarios, solo en el local de su cuenta; sin local, ninguno (403); el admin, en cualquiera | El registro es abierto (D4, brecha B10) |
+
+### 1. La regla 2 compara con el stock del local
+
+El briefing calcula el stock por ingrediente y rechaza la salida que lo dejaría en negativo. Con el stock global, una salida de Medellín Laureles podía usar carne que estaba en Medellín Centro. El desarrollador quería el stock solo por local; se eligió mantener `current_stock` como el total, porque es la fórmula de la regla 1 y lo que comprueba el evaluador ("verificará que `current_stock` refleja el neto de las entradas y salidas sembradas"), y aplicar el local en todo lo operativo. Las dos comprobaciones del evaluador siguen pasando: una salida que supera el stock total también supera el del local.
+
+**Coste:** una salida dentro del total pero sin stock en su local recibe 400. Los 2 negativos heredados (Medellín Laureles: Falda de ternera −5 kg y Chimichurri −10 litros, salidas de prueba válidas con la regla global) se muestran tal cual (D2): compensarlos inventaría compras.
+
+### 2. El mensaje del 400 nombra el local
+
+Se mantienen el código 400, `insufficient_stock` y la información del briefing (nombre, disponible y solicitado, ya en español por la decisión D6), y se añade el local. El backoffice lo muestra junto a la cantidad.
+
+### 3. Rutas y respuestas añadidas
+
+`PUT` y `DELETE /api/v1/inventory/products/{id}/minimums/{location_id}` fijan y quitan el mínimo de un local. Ninguna toca el stock, que sigue cambiando solo con órdenes. `stock_by_location` e `IngredientExitCreated` son campos añadidos: la forma del briefing no cambia y el historial (`GET /orders`) sigue igual. Auditadas en `docs/serialization-audit.md` (M1, M2 y el cambio en N1–N3 y N5).
+
+### 4. Órdenes solo del local de la cuenta
+
+El briefing no restringe quién registra órdenes. Con el registro abierto (riesgo de AUTH-02), cualquiera podía mover el stock de cualquier local. Cada cuenta tiene un `location_id` que asigna un admin (`PUT /users/{id}` o `uv run set-location`); gerentes y usuarios solo registran órdenes de ese local y un admin, de cualquiera. Las lecturas siguen abiertas a cualquier cuenta autenticada.
+
+**Coste:** una cuenta existente sin local no registra órdenes hasta que un admin se lo asigna.
+
+### 5. Telemetría
+
+`stock_threshold_triggered` 2.0.0 mide el stock del local contra su mínimo; `stock_after` y `available_quantity` pasan a ser del local con versión menor (D9). Detalle en la sección 18 del plan de telemetría.
+
+### Verificación
+
+| Criterio | Cumplimiento | Evidencia |
+| --- | --- | --- |
+| `current_stock` sigue siendo el neto del ingrediente | ✅ | `test_current_stock_is_the_total_of_all_locations`; contra Supabase, la suma de `stock_by_location` coincide con `current_stock` |
+| Una salida que supera el stock da 400 sin escribir nada | ✅ | `test_exit_above_stock_is_400_with_message_and_writes_nothing`, `test_an_exit_cannot_use_the_stock_of_another_location` |
+| Sin N+1 | ✅ | `test_queries.py`: 3 consultas (4 con local), haya las filas que haya |
+| Mínimos por unidad y configurados | ✅ | `test_stock_by_location.py`, `test_inventory_minimums.py`; migración 008 aplicada y comprobada (RLS, FK, CHECK) |
+| Permisos por local | ✅ | `test_account_location.py`, `test_inventory_minimums.py` |
+| Guarda de serialización | ✅ | 45 operaciones auditadas |
+| Navegador y telemetría en vivo | ✅ | Prueba del desarrollador con un admin, un gerente con local y un usuario sin local (2026-12-02). Una salida de 30 kg en Medellín Centro con mínimo configurado de 10 kg (35 → 5) llegó a `telemetry_events` como `stock_threshold_triggered` 2.0.0 con `threshold_source: configured`; la salida rechazada en Laureles, como `outbound_order_rejected` 1.1.0 con el stock del local |

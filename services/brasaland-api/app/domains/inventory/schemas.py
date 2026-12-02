@@ -63,6 +63,13 @@ class OrderType(StrEnum):
     OUTBOUND = "outbound"
 
 
+class MinSource(StrEnum):
+    """De dónde sale el mínimo de stock de un local (PR 5, D3): el de la unidad o uno configurado."""
+
+    UNIT = "unit"
+    CONFIGURED = "configured"
+
+
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX_LENGTH)]
 Sku = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=SKU_MAX_LENGTH)]
 SupplierName = Annotated[
@@ -107,8 +114,33 @@ class IngredientRead(BaseModel):
     category: Category
     country: Country
     current_stock: float = Field(
-        description="Calculado, no almacenado: suma de las entradas menos suma de las salidas"
+        description="Calculado, no almacenado: suma de las entradas menos suma de las salidas, de todos los locales"
     )
+    stock_by_location: list["LocationStock"] = Field(
+        description="Stock en cada local con órdenes de este ingrediente, por `location_id`; con el "
+        "parámetro `location_id`, solo ese local (con stock 0 si no tiene órdenes)"
+    )
+
+
+class MinimumUpdate(BaseModel):
+    """Entrada de PUT /inventory/products/{id}/minimums/{location_id}: el mínimo de ese local (PR 5, D5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_quantity: Quantity = Field(description="Mínimo de stock en ese local, en la unidad del ingrediente (> 0)")
+
+
+class LocationStock(BaseModel):
+    """Stock de un ingrediente en un local y su mínimo (PR 5, D1 y D3).
+
+    El stock puede ser negativo en órdenes anteriores al stock por local, cuando la regla del 400
+    comparaba con el total (decisión D2): se muestra tal cual.
+    """
+
+    location_id: int = Field(description="Local (1–14)")
+    stock: float = Field(description="Entradas menos salidas de este ingrediente en este local")
+    min_quantity: float = Field(description="Mínimo de stock del ingrediente en este local, en su unidad")
+    min_source: MinSource = Field(description='"unit" (el de su unidad) o "configured" (fijado para este local)')
 
 
 # --- Órdenes ---------------------------------------------------------------------------------
@@ -191,6 +223,19 @@ class IngredientExitRead(OrderReadBase):
 
     reason: ExitReason = Field(description='"consumption" (consumo) o "waste" (merma)')
     waste_reason: WasteReason | None = Field(description="Motivo de la merma; null en los consumos y en mermas anteriores")
+
+
+class IngredientExitCreated(IngredientExitRead):
+    """Salida de POST /inventory/orders/outbound: la salida y el stock de su local (PR 5, D6).
+
+    El stock de antes y de después y el mínimo se calculan en la misma transacción que la regla del
+    400, así que dicen sin carreras si esta salida hizo cruzar el mínimo del local.
+    """
+
+    location_stock_before: float = Field(description="Stock del ingrediente en el local antes de la salida")
+    location_stock_after: float = Field(description="Stock del ingrediente en el local después de la salida")
+    min_quantity: float = Field(description="Mínimo de stock del ingrediente en el local, en su unidad")
+    min_source: MinSource = Field(description='"unit" (el de su unidad) o "configured" (fijado para este local)')
 
 
 class OrdersRead(BaseModel):

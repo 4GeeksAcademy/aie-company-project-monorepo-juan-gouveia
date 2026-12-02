@@ -44,7 +44,7 @@ def test_entry_of_missing_ingredient_is_404_and_writes_nothing(add_entry, sessio
 
 def test_exit_reduces_stock_and_keeps_reason_and_user(add_ingredient, add_entry, add_exit, user, session):
     add_ingredient()
-    add_entry(quantity=50.0)
+    add_entry(quantity=50.0, location_id=9)
     exit_ = add_exit(quantity=3.0, reason="waste", location_id=9)
 
     assert (exit_.reason, exit_.location_id, exit_.user_uuid) == ("waste", 9, user.id)
@@ -68,7 +68,7 @@ def test_exit_above_stock_is_rejected_before_writing(add_ingredient, add_entry, 
         add_exit(quantity=40.5)
 
     assert info.value.message == (
-        "Stock insuficiente para el ingrediente 'Falda de ternera'. Disponible: 40, solicitado: 40.5."
+        "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Centro. Disponible: 40, solicitado: 40.5."
     )
     assert count(session, IngredientExit) == 1
     assert get_product(1, session=session).current_stock == 40.0

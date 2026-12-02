@@ -2,15 +2,20 @@
 
 - **El stock nunca se almacena:** `current_stock = SUMA(entradas) − SUMA(salidas)` por ingrediente,
   calculado por la base de datos en cada lectura. Ninguna función modifica un stock directamente:
-  la única forma de cambiarlo es registrar una orden. El alcance es global por ingrediente
-  (decisión D7): `location_id` se guarda, pero no parte el stock.
-- **Sin stock negativo:** una salida que supere el stock disponible se rechaza con 400
-  `insufficient_stock` antes de escribir nada.
+  la única forma de cambiarlo es registrar una orden.
+- **Stock por local (PR 5, D1):** `current_stock` sigue siendo el total del ingrediente (la fórmula
+  de la regla 1 del briefing), y `stock_by_location` lo reparte por `location_id` con el mínimo de
+  cada local (`thresholds.py`). Lo operativo es por local: una cocina no puede consumir lo que está en
+  otro local. Revierte la decisión D7 del Hito 5 en la regla 2.
+- **Sin stock negativo en el local:** una salida que supere el stock de su local se rechaza con 400
+  `insufficient_stock` antes de escribir nada. Los negativos anteriores al stock por local, cuando la
+  regla comparaba con el total, se dejan y se muestran (decisión D2).
 - **Local y país:** cada orden comprueba su `location_id` en el catálogo `locations`: un local solo
   registra ingredientes de su país (422 `location_country_mismatch` en el campo `location_id`).
 - **Trazabilidad:** cada orden guarda el `user_uuid` del usuario autenticado, que llega del token.
 - **Sin N+1:** cada listado es un número fijo de consultas, sin importar cuántas filas haya. El
-  stock se suma en SQL con subconsultas agrupadas, y las órdenes se cargan con su ingrediente
+  stock se suma en SQL con subconsultas agrupadas (el total, el de cada local y los mínimos, una
+  consulta cada uno), y las órdenes se cargan con su ingrediente
   mediante un `join`, entradas y salidas juntas en un `UNION ALL` para paginarlas por fecha. Solo
   se usa lo que exporta `sqlmodel` (`select`, `func`, `col`, `union_all`…).
 - **Caché:** cada escritura confirmada limpia la caché de lecturas del inventario (`cache.py`) justo
@@ -30,13 +35,16 @@ from app.domains.inventory.schemas import (
     IngredientEntryCreate,
     IngredientEntryRead,
     IngredientExitCreate,
+    IngredientExitCreated,
     IngredientExitRead,
     IngredientRead,
+    LocationStock,
     OrderFilters,
     OrdersRead,
     OrderType,
     fold_text,
 )
+from app.domains.inventory.thresholds import configured_minimums, delete_minimum, minimum_for, save_minimum
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
 
@@ -77,12 +85,13 @@ def location_country_mismatch(location: Location, ingredient: Ingredient) -> Api
     )
 
 
-def insufficient_stock(name: str, available: float, requested: float) -> ApiError:
-    # Mensaje del briefing (regla 2), traducido al español como el resto de la API (decisión D6).
+def insufficient_stock(name: str, location: str, available: float, requested: float) -> ApiError:
+    # Mensaje del briefing (regla 2), traducido al español como el resto de la API (decisión D6), con
+    # el local de la salida: el stock disponible es el de ese local (PR 5, D1).
     return ApiError(
         400,
         "insufficient_stock",
-        f"Stock insuficiente para el ingrediente '{name}'. "
+        f"Stock insuficiente para el ingrediente '{name}' en {location}. "
         f"Disponible: {format_quantity(available)}, solicitado: {format_quantity(requested)}.",
     )
 
@@ -110,7 +119,55 @@ def _stock_query():
     )
 
 
-def _to_ingredient_read(ingredient: Ingredient, current_stock: float) -> IngredientRead:
+def _location_stocks(
+    session: Session, *, ingredient_id: int | None = None, location_id: int | None = None
+) -> dict[tuple[int, int], float]:
+    """Stock de cada ingrediente en cada local con órdenes, por (ingrediente, local). Una consulta:
+    entradas en positivo y salidas en negativo, juntas en un `UNION ALL` y sumadas por par."""
+    entries = select(
+        col(IngredientEntry.ingredient_id).label("ingredient_id"),
+        col(IngredientEntry.location_id).label("location_id"),
+        col(IngredientEntry.quantity).label("quantity"),
+    )
+    exits = select(
+        col(IngredientExit.ingredient_id).label("ingredient_id"),
+        col(IngredientExit.location_id).label("location_id"),
+        (-col(IngredientExit.quantity)).label("quantity"),
+    )
+    if ingredient_id is not None:
+        entries = entries.where(col(IngredientEntry.ingredient_id) == ingredient_id)
+        exits = exits.where(col(IngredientExit.ingredient_id) == ingredient_id)
+    if location_id is not None:
+        entries = entries.where(col(IngredientEntry.location_id) == location_id)
+        exits = exits.where(col(IngredientExit.location_id) == location_id)
+    moves = union_all(entries, exits).subquery()
+    query = select(moves.c.ingredient_id, moves.c.location_id, func.sum(moves.c.quantity)).group_by(
+        moves.c.ingredient_id, moves.c.location_id
+    )
+    return {
+        (ingredient, location): round(float(stock), STOCK_DECIMALS)
+        for ingredient, location, stock in session.exec(query).all()
+    }
+
+
+def _location_stock(ingredient: Ingredient, location_id: int, stock: float, configured: float | None) -> LocationStock:
+    min_quantity, min_source = minimum_for(ingredient.unit, configured)
+    return LocationStock(location_id=location_id, stock=stock, min_quantity=min_quantity, min_source=min_source)
+
+
+def _to_ingredient_read(
+    ingredient: Ingredient,
+    current_stock: float,
+    stocks: dict[tuple[int, int], float],
+    minimums: dict[tuple[int, int], float],
+    location_id: int | None,
+) -> IngredientRead:
+    """El ingrediente con su total y su stock por local. Con `location_id`, solo ese local, aunque
+    no tenga órdenes (stock 0); sin él, los locales con órdenes, por `location_id`."""
+    if location_id is not None:
+        location_ids = [location_id]
+    else:
+        location_ids = sorted(location for ingredient_id, location in stocks if ingredient_id == ingredient.id)
     return IngredientRead(
         id=ingredient.id,
         name=ingredient.name,
@@ -119,35 +176,55 @@ def _to_ingredient_read(ingredient: Ingredient, current_stock: float) -> Ingredi
         category=ingredient.category,
         country=ingredient.country,
         current_stock=round(float(current_stock), STOCK_DECIMALS),
+        stock_by_location=[
+            _location_stock(
+                ingredient,
+                location,
+                stocks.get((ingredient.id, location), 0.0),
+                minimums.get((ingredient.id, location)),
+            )
+            for location in location_ids
+        ],
     )
 
 
-def list_ingredients(session: Session, country: Country | None = None) -> list[IngredientRead]:
-    """Todos los ingredientes con su stock, por ID; `country` filtra por mercado (regla 3)."""
+def list_ingredients(
+    session: Session, country: Country | None = None, location_id: int | None = None
+) -> list[IngredientRead]:
+    """Todos los ingredientes con su stock, por ID; `country` filtra por mercado (regla 3).
+
+    Con `location_id`, solo los ingredientes del país de ese local, cada uno con su stock y su
+    mínimo allí. Tres consultas (cuatro con local), haya los ingredientes y las órdenes que haya.
+    """
     query = _stock_query().order_by(col(Ingredient.id))
     if country is not None:
         query = query.where(Ingredient.country == country.value)
-    return [_to_ingredient_read(ingredient, stock) for ingredient, stock in session.exec(query).all()]
+    if location_id is not None:
+        query = query.where(Ingredient.country == _catalog_location(session, location_id).country)
+    rows = session.exec(query).all()
+    stocks = _location_stocks(session, location_id=location_id)
+    minimums = configured_minimums(session, location_id=location_id)
+    return [_to_ingredient_read(ingredient, stock, stocks, minimums, location_id) for ingredient, stock in rows]
 
 
-def get_ingredient(session: Session, ingredient_id: int) -> IngredientRead:
+def get_ingredient(session: Session, ingredient_id: int, location_id: int | None = None) -> IngredientRead:
+    """Un ingrediente con su stock; con `location_id`, el de ese local (422 si es de otro país)."""
     row = session.exec(_stock_query().where(Ingredient.id == ingredient_id)).first()
     if row is None:
         raise ingredient_not_found(ingredient_id)
-    return _to_ingredient_read(*row)
+    ingredient, stock = row
+    if location_id is not None:
+        _check_location(session, ingredient, location_id)
+    stocks = _location_stocks(session, ingredient_id=ingredient_id, location_id=location_id)
+    minimums = configured_minimums(session, ingredient_id=ingredient_id, location_id=location_id)
+    return _to_ingredient_read(ingredient, stock, stocks, minimums, location_id)
 
 
-def current_stock_of(session: Session, ingredient_id: int) -> float:
-    """Stock actual de un ingrediente: suma de entradas menos suma de salidas, en SQL."""
-    entered = session.exec(
-        select(func.coalesce(func.sum(IngredientEntry.quantity), 0.0)).where(
-            IngredientEntry.ingredient_id == ingredient_id
-        )
-    ).one()
-    exited = session.exec(
-        select(func.coalesce(func.sum(IngredientExit.quantity), 0.0)).where(IngredientExit.ingredient_id == ingredient_id)
-    ).one()
-    return round(float(entered) - float(exited), STOCK_DECIMALS)
+def stock_at(session: Session, ingredient_id: int, location_id: int) -> float:
+    """Stock de un ingrediente en un local: sus entradas menos sus salidas allí, en SQL."""
+    return _location_stocks(session, ingredient_id=ingredient_id, location_id=location_id).get(
+        (ingredient_id, location_id), 0.0
+    )
 
 
 # --- Ingredientes ----------------------------------------------------------------------------
@@ -174,7 +251,39 @@ def create_ingredient(session: Session, data: IngredientCreate) -> IngredientRea
         raise
     invalidate_inventory()
     session.refresh(ingredient)
-    return _to_ingredient_read(ingredient, 0)
+    # Sin órdenes: total 0 y ningún local en `stock_by_location`.
+    return _to_ingredient_read(ingredient, 0, {}, {}, None)
+
+
+# --- Mínimos por local (PR 5, D3 y D5) ---------------------------------------------------------
+
+
+def _ingredient_at(session: Session, ingredient_id: int, location_id: int) -> LocationStock:
+    """El stock y el mínimo del ingrediente en el local, tal como los devuelve `GET /products/{id}`."""
+    return get_ingredient(session, ingredient_id, location_id).stock_by_location[0]
+
+
+def set_minimum(
+    session: Session, ingredient_id: int, location_id: int, min_quantity: float, user_uuid: str
+) -> LocationStock:
+    """Fija el mínimo de un ingrediente en un local. 404 si el ingrediente no existe; 422 si el local
+    no está en el catálogo o es de otro país. Limpia la caché del inventario."""
+    ingredient = _existing_ingredient(session, ingredient_id)
+    _check_location(session, ingredient, location_id)
+    save_minimum(
+        session, ingredient_id=ingredient_id, location_id=location_id, min_quantity=min_quantity, user_uuid=user_uuid
+    )
+    invalidate_inventory()
+    return _ingredient_at(session, ingredient_id, location_id)
+
+
+def reset_minimum(session: Session, ingredient_id: int, location_id: int) -> LocationStock:
+    """Quita el mínimo configurado: vuelve a regir el de la unidad. Idempotente."""
+    ingredient = _existing_ingredient(session, ingredient_id)
+    _check_location(session, ingredient, location_id)
+    delete_minimum(session, ingredient_id=ingredient_id, location_id=location_id)
+    invalidate_inventory()
+    return _ingredient_at(session, ingredient_id, location_id)
 
 
 # --- Órdenes ---------------------------------------------------------------------------------
@@ -225,20 +334,27 @@ def _existing_ingredient(session: Session, ingredient_id: int, *, lock: bool = F
     return ingredient
 
 
-def _check_location(session: Session, ingredient: Ingredient, location_id: int) -> None:
-    """El local existe en el catálogo y es del país del ingrediente; si no, 422 (503 si falta el catálogo).
-
-    Un local solo trabaja con los ingredientes de su país, que son los que se compran y se pagan en su
-    moneda: una orden de Miami no puede registrar un ingrediente de Colombia.
-    """
+def _catalog_location(session: Session, location_id: int) -> Location:
+    """El local del catálogo; 422 `unknown_location` si no está, 503 si falta el catálogo."""
     try:
         location = get_location(session, location_id)
     except LocationsUnavailable as error:
         raise unavailable_response(error) from error
     if location is None:
         raise unknown_location(location_id)
+    return location
+
+
+def _check_location(session: Session, ingredient: Ingredient, location_id: int) -> Location:
+    """El local existe en el catálogo y es del país del ingrediente; si no, 422 (503 si falta el catálogo).
+
+    Un local solo trabaja con los ingredientes de su país, que son los que se compran y se pagan en su
+    moneda: una orden de Miami no puede registrar un ingrediente de Colombia.
+    """
+    location = _catalog_location(session, location_id)
     if location.country != ingredient.country:
         raise location_country_mismatch(location, ingredient)
+    return location
 
 
 def create_entry(session: Session, data: IngredientEntryCreate, user_uuid: str) -> IngredientEntryRead:
@@ -253,27 +369,37 @@ def create_entry(session: Session, data: IngredientEntryCreate, user_uuid: str) 
     return _to_entry_read(entry, ingredient)
 
 
-def create_exit(session: Session, data: IngredientExitCreate, user_uuid: str) -> IngredientExitRead:
-    """Registra un consumo o una merma: resta stock, pero nunca por debajo de 0.
+def create_exit(session: Session, data: IngredientExitCreate, user_uuid: str) -> IngredientExitCreated:
+    """Registra un consumo o una merma: resta stock del local, pero nunca por debajo de 0.
 
-    Comprueba el stock antes de escribir: si no alcanza, lanza 400 y la base no cambia.
+    Comprueba el stock del local antes de escribir: si no alcanza, lanza 400 y la base no cambia. La
+    respuesta lleva el stock del local antes y después y su mínimo, leídos con la fila del ingrediente
+    bloqueada: dicen sin carreras si la salida hizo cruzar el mínimo (PR 5, D6).
     """
     ingredient = _existing_ingredient(session, data.ingredient_id, lock=True)
     try:
-        _check_location(session, ingredient, data.location_id)
+        location = _check_location(session, ingredient, data.location_id)
+        available = stock_at(session, ingredient.id, location.id)
+        configured = configured_minimums(session, ingredient_id=ingredient.id, location_id=location.id)
     except ApiError:
         session.rollback()  # Libera el bloqueo de la fila.
         raise
-    available = current_stock_of(session, ingredient.id)
     if round(data.quantity, STOCK_DECIMALS) > available:
         session.rollback()  # Libera el bloqueo de la fila.
-        raise insufficient_stock(ingredient.name, available, data.quantity)
+        raise insufficient_stock(ingredient.name, location.name, available, data.quantity)
     exit_ = IngredientExit(**data.model_dump(mode="json"), user_uuid=user_uuid)
     session.add(exit_)
     session.commit()
     invalidate_inventory()
     session.refresh(exit_)
-    return _to_exit_read(exit_, ingredient)
+    min_quantity, min_source = minimum_for(ingredient.unit, configured.get((ingredient.id, location.id)))
+    return IngredientExitCreated(
+        **_to_exit_read(exit_, ingredient).model_dump(),
+        location_stock_before=available,
+        location_stock_after=round(available - exit_.quantity, STOCK_DECIMALS),
+        min_quantity=min_quantity,
+        min_source=min_source,
+    )
 
 
 def _orders_union(filters: OrderFilters):

@@ -16,6 +16,8 @@ import { useIngredientSuppliers } from "@/hooks/useIngredientSuppliers";
 import { useIngredients } from "@/hooks/useIngredients";
 import { useFormTelemetry } from "@/hooks/useFormTelemetry";
 import { useLocations } from "@/hooks/useLocations";
+import { useSession } from "@/hooks/useSession";
+import { accountScope, NO_LOCATION_MESSAGE } from "@/lib/inventory-location";
 import { formErrorsFromApi } from "@/lib/auth/api-errors";
 import { mergeFieldErrors } from "@/lib/auth/validation";
 import { createEntry } from "@/lib/inventory";
@@ -57,7 +59,14 @@ const UNKNOWN_INGREDIENT = "El ingrediente del enlace ya no existe. Elige otro."
 // - alertas de precio (D2): si el coste se desvía más del 10 % de la media de 90 días del proveedor,
 //   un aviso bajo el coste mientras se escribe (no bloquea) y otra vez en el mensaje de éxito.
 export default function EntryForm({ presetIngredientId }: { presetIngredientId: string }) {
-  const initialValues: EntryFormValues = { ...EMPTY_ENTRY_FORM, ingredient_id: presetIngredientId };
+  // El local de la cuenta (PR 5, D4): un gerente o un usuario solo registra en el suyo, que queda fijo.
+  const scope = accountScope(useSession().user);
+  const fixedLocation = scope.kind === "fixed" ? String(scope.locationId) : "";
+  const initialValues: EntryFormValues = {
+    ...EMPTY_ENTRY_FORM,
+    ingredient_id: presetIngredientId,
+    location_id: fixedLocation,
+  };
   const { ingredients, fetchState, reload } = useIngredients();
   const { locations, fetchState: locationsState, reload: reloadLocations } = useLocations();
   // Telemetría: errores de validación y abandono del formulario (solo nombres de campo).
@@ -76,8 +85,8 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
   // Un id del enlace que no está en la lista (ingrediente borrado o enlace manipulado).
   const unknownIngredient = fetchState.status === "success" && Boolean(values.ingredient_id) && !selected;
   const { suppliers, reload: reloadSuppliers } = useIngredientSuppliers(selected);
-  // Stock actual del ingrediente, como en las salidas: solo se pide el de un ingrediente que existe.
-  const { stock, refresh: refreshStock } = useIngredientStock(selected ? values.ingredient_id : "");
+  // Stock del ingrediente en el local, como en las salidas: solo se pide el de un ingrediente que existe.
+  const { stock, refresh: refreshStock } = useIngredientStock(selected ? values.ingredient_id : "", values.location_id);
   const location = findLocation(locations, values.location_id);
   // Moneda del coste unitario: la del local (COP en Colombia, USD en Florida). El ingrediente es del
   // mismo país, porque la lista solo ofrece los del país del local.
@@ -215,15 +224,22 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
         )}
       </div>
 
+      {/* Sin local asignado, la API rechaza la orden (403, PR 5): se avisa antes de rellenar nada. */}
+      {scope.kind === "none" && <FormAlert tone="error">{NO_LOCATION_MESSAGE}</FormAlert>}
+
       <LocationSelect
         locations={locations}
         fetchState={locationsState}
         onRetry={reloadLocations}
         value={values.location_id}
         onChange={changeLocation}
-        hint={locationHintFor("Local que recibe la entrega.", selected, location)}
+        hint={
+          scope.kind === "fixed" && location
+            ? `Tu cuenta registra las entregas de ${location.name}.`
+            : locationHintFor("Local que recibe la entrega.", selected, location)
+        }
         error={errors.location_id}
-        disabled={submitting}
+        disabled={submitting || scope.kind === "fixed"}
       />
 
       <IngredientSelect
@@ -255,7 +271,7 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
       />
 
       <div aria-live="polite" className="rounded-md border border-red-100 bg-red-50/40 p-3">
-        <StockPanel stock={stock} onRetry={refreshStock} />
+        <StockPanel stock={stock} onRetry={refreshStock} locationName={location?.name ?? null} />
       </div>
 
       <SupplierSelect
@@ -293,7 +309,9 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
           type="submit"
           size="md"
           // Sin las listas de ingredientes y locales no se pueden elegir ni comprobar.
-          disabled={submitting || fetchState.status !== "success" || locationsState.status !== "success"}
+          disabled={
+            submitting || scope.kind === "none" || fetchState.status !== "success" || locationsState.status !== "success"
+          }
           className="inline-flex items-center gap-2 px-6 py-3 text-base">
           {submitting && (
             <span

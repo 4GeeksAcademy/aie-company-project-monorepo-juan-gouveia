@@ -22,7 +22,8 @@ ORDERS = f"{BASE}/orders"
 
 @pytest.fixture
 def headers(make_user):
-    _, user_headers = make_user("operaciones@brasaland.com", role=Role.MANAGER)
+    # Un admin registra órdenes en cualquier local (PR 5, D4); los permisos por local van aparte.
+    _, user_headers = make_user("operaciones@brasaland.com", role=Role.ADMIN)
     return user_headers
 
 
@@ -67,6 +68,17 @@ def test_cada_filtro_de_pais_tiene_su_propia_entrada(api, headers, beef):
     assert [item["sku"] for item in colombia.json()] == ["BRS-BEEF-001"]
     assert [item["sku"] for item in usa.json()] == ["BRS-PORK-001"]
     assert (colombia.headers["X-Cache"], usa.headers["X-Cache"]) == ("MISS", "MISS")
+
+
+def test_cada_local_tiene_su_propia_entrada(api, headers, beef):
+    # PR 5: el stock de cada local es distinto, así que `location_id` forma parte de la clave.
+    centro = api.get(PRODUCTS, params={"location_id": 1}, headers=headers)
+    laureles = api.get(PRODUCTS, params={"location_id": 2}, headers=headers)
+    centro_again = api.get(PRODUCTS, params={"location_id": 1}, headers=headers)
+
+    assert centro.json()[0]["stock_by_location"][0]["stock"] == 50.0
+    assert laureles.json()[0]["stock_by_location"][0]["stock"] == 0.0
+    assert [r.headers["X-Cache"] for r in (centro, laureles, centro_again)] == ["MISS", "MISS", "HIT"]
 
 
 def test_una_entrada_limpia_las_dos_caches(api, headers, beef):

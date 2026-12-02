@@ -14,7 +14,7 @@ def test_new_ingredient_starts_with_zero_stock(add_ingredient):
     assert isinstance(created, IngredientRead)
     assert created.model_dump() == {
         "id": 1, "name": "Falda de ternera", "sku": "BRS-BEEF-001", "unit": "kg", "category": "meat",
-        "country": "CO", "current_stock": 0.0,
+        "country": "CO", "current_stock": 0.0, "stock_by_location": [],
     }
 
 
@@ -56,13 +56,17 @@ def test_stock_of_each_ingredient_only_counts_its_own_orders(add_ingredient, add
     assert stocks == {"BRS-BEEF-001": 50.0, "BRS-PORK-001": 32.0, "BRS-PROD-001": 0.0}
 
 
-def test_stock_is_global_across_locations(add_ingredient, add_entry, add_exit, session):
-    # Decisión D7: location_id se guarda, pero el stock es el neto global del ingrediente.
+def test_current_stock_is_the_total_of_all_locations(add_ingredient, add_entry, add_exit, session):
+    # Regla 1 del briefing: current_stock es el neto del ingrediente en toda la cadena; el reparto por
+    # local va aparte, en stock_by_location (PR 5, D1).
     add_ingredient()
     add_entry(quantity=10.0, location_id=1)
+    add_entry(quantity=5.0, location_id=2)
     add_exit(quantity=4.0, location_id=2)
 
-    assert get_product(1, session=session).current_stock == 6.0
+    product = get_product(1, session=session)
+    assert product.current_stock == 11.0
+    assert [(item.location_id, item.stock) for item in product.stock_by_location] == [(1, 10.0), (2, 1.0)]
 
 
 def test_list_is_ordered_by_id_and_filters_by_country(add_ingredient, session):

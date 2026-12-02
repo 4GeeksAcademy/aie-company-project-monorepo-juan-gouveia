@@ -1,5 +1,11 @@
-import { LOW_STOCK_THRESHOLDS } from "@/lib/inventory-stock-level";
-import type { Category, Ingredient, IngredientEntry, IngredientExit, IngredientExitInput } from "@/types/inventory";
+import type {
+  Category,
+  Ingredient,
+  IngredientEntry,
+  IngredientExit,
+  IngredientExitCreated,
+  IngredientExitInput,
+} from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
 // Propiedades de las métricas obligatorias del inventario (plan de telemetría, sección 3). Son
@@ -184,23 +190,24 @@ export function outboundOrderEvent(
   return { eventType: "outbound_order_created", properties: base };
 }
 
-// `stock_threshold_triggered`, o null si la salida no hace cruzar el mínimo: antes ≥ mínimo y
-// después < mínimo (plan, §3.2). El mínimo es, mientras no haya mínimos por local (brecha B3), el
-// umbral de stock bajo del backoffice para la unidad del producto, sobre el stock global.
-export function thresholdProperties(exit: IngredientExit, ingredient: Ingredient, location: Location, stockAfter: number) {
-  const threshold = LOW_STOCK_THRESHOLDS[ingredient.unit];
-  const stockBefore = round(stockAfter + exit.quantity, 3);
-  if (!(stockBefore >= threshold && stockAfter < threshold)) return null;
+// `stock_threshold_triggered` 2.0.0, o null si la salida no hace cruzar el mínimo de su local: antes ≥
+// mínimo y después < mínimo (plan, §3.2 y §18). El stock de antes y de después y el mínimo vienen en el
+// 201 de la salida, calculados por la API en la misma transacción (PR 5, D6): sin carreras con otras
+// salidas y con el mínimo configurado para el local o, si no hay, el de su unidad.
+export function thresholdProperties(exit: IngredientExitCreated, ingredient: Ingredient, location: Location) {
+  const { location_stock_before: before, location_stock_after: after, min_quantity: minimum } = exit;
+  if (!(before >= minimum && after < minimum)) return null;
   return {
     ...productFields(ingredient, location),
-    quantity: stockAfter,
-    threshold_quantity: threshold,
+    quantity: after,
+    threshold_quantity: minimum,
+    threshold_source: exit.min_source,
     trigger_order_id: exit.id,
   };
 }
 
 // `outbound_order_rejected` (§5.1): la API rechazó una salida por superar el stock (400
-// `insufficient_stock`); `available_quantity` es el stock de ese momento.
+// `insufficient_stock`); `available_quantity` es el stock del local de la salida en ese momento.
 export function outboundRejectedProperties(
   input: IngredientExitInput,
   ingredient: Ingredient,

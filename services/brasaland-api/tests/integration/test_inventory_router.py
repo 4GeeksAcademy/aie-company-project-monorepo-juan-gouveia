@@ -28,12 +28,21 @@ INVENTORY_ROUTES = [
     ("get", f"{BASE}/orders"),
     # Alertas de precio (PR 4): una lectura más, fuera del briefing del Hito 5, que no cambia el stock.
     ("get", f"{BASE}/price-alerts"),
+    # Mínimos por local (PR 5, D5): fijar y quitar el mínimo de un local. Tampoco cambian el stock.
+    ("put", f"{BASE}/products/1/minimums/1"),
+    ("delete", f"{BASE}/products/1/minimums/1"),
 ]
+
+
+def openapi_path(path: str) -> str:
+    """La ruta de prueba con sus parámetros como los escribe OpenAPI."""
+    return path.replace("/minimums/1", "/minimums/{location_id}").replace("/products/1", "/products/{ingredient_id}")
 
 
 @pytest.fixture
 def headers(make_user):
-    _, user_headers = make_user("operaciones@brasaland.com", role=Role.MANAGER)
+    # Un admin registra órdenes en cualquier local (PR 5, D4); los permisos por local van aparte.
+    _, user_headers = make_user("operaciones@brasaland.com", role=Role.ADMIN)
     return user_headers
 
 
@@ -47,7 +56,7 @@ def beef(api, headers):
 # --- Router y protección ---------------------------------------------------------------------
 
 
-def test_router_exposes_the_six_briefing_routes_plus_price_alerts_and_none_to_edit_stock():
+def test_router_exposes_the_six_briefing_routes_plus_alerts_and_minimums_and_none_to_edit_stock():
     # Desde el esquema OpenAPI: lo que la API publica, sea cual sea su organización interna de routers.
     routes = {
         (method.upper(), path)
@@ -55,7 +64,7 @@ def test_router_exposes_the_six_briefing_routes_plus_price_alerts_and_none_to_ed
         if path.startswith(BASE)
         for method in operations
     }
-    assert routes == {(method.upper(), path.replace("/1", "/{ingredient_id}")) for method, path in INVENTORY_ROUTES}
+    assert routes == {(method.upper(), openapi_path(path)) for method, path in INVENTORY_ROUTES}
 
 
 @pytest.mark.parametrize(("method", "path"), INVENTORY_ROUTES, ids=[f"{m.upper()} {p}" for m, p in INVENTORY_ROUTES])
@@ -82,7 +91,7 @@ def test_created_product_starts_at_zero_and_is_listed(api, headers):
     created = api.post(f"{BASE}/products", json=ingredient_data(), headers=headers)
 
     assert created.status_code == 201
-    assert created.json() == {**ingredient_data(), "id": 1, "current_stock": 0.0}
+    assert created.json() == {**ingredient_data(), "id": 1, "current_stock": 0.0, "stock_by_location": []}
     assert api.get(f"{BASE}/products", headers=headers).json() == [created.json()]
     assert api.get(f"{BASE}/products/1", headers=headers).json() == created.json()
 
@@ -101,6 +110,58 @@ def test_duplicate_sku_is_409(api, headers, beef):
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "duplicate_sku"
+
+
+def test_location_filter_gives_the_stock_and_minimum_of_that_location(api, headers, beef):
+    # PR 5 (D1): `current_stock` sigue siendo el total; el local va en `stock_by_location`.
+    response = api.get(f"{BASE}/products", params={"location_id": 1}, headers=headers)
+    single = api.get(f"{BASE}/products/1", params={"location_id": 2}, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()[0]["current_stock"] == 50.0
+    assert response.json()[0]["stock_by_location"] == [
+        {"location_id": 1, "stock": 50.0, "min_quantity": 40.0, "min_source": "unit"}
+    ]
+    assert single.json()["stock_by_location"] == [
+        {"location_id": 2, "stock": 0.0, "min_quantity": 40.0, "min_source": "unit"}
+    ]
+
+
+@pytest.mark.parametrize("location_id", [0, 15, "uno"])
+def test_location_filter_out_of_range_is_422(api, headers, location_id):
+    for path in (f"{BASE}/products", f"{BASE}/products/1"):
+        response = api.get(path, params={"location_id": location_id}, headers=headers)
+
+        assert response.status_code == 422
+        assert response.json()["error"]["details"][0]["field"] == "location_id"
+
+
+def test_location_of_another_country_is_422_for_one_product(api, headers, beef):
+    response = api.get(f"{BASE}/products/1", params={"location_id": 10}, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "location_country_mismatch"
+
+
+def test_exit_cannot_use_the_stock_of_another_location(api, headers, beef):
+    # La carne está en Medellín Centro (local 1): Laureles (2) no puede consumirla.
+    response = api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=3.0, location_id=2), headers=headers)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == (
+        "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Laureles. Disponible: 0, solicitado: 3."
+    )
+    assert api.get(f"{BASE}/orders", headers=headers).json()["outbound"] == []
+
+
+def test_openapi_documents_the_location_stock_contract():
+    spec = app.openapi()
+    products = spec["paths"][f"{BASE}/products"]["get"]
+    outbound = spec["paths"][f"{BASE}/orders/outbound"]["post"]
+
+    assert {param["name"] for param in products["parameters"]} == {"country", "location_id"}
+    assert outbound["responses"]["201"]["content"]["application/json"]["schema"]["$ref"].endswith("IngredientExitCreated")
+    assert "503" in outbound["responses"]
 
 
 def test_country_filter_and_invalid_country(api, headers):
@@ -122,7 +183,8 @@ def test_missing_product_is_404(api, headers):
 
 
 def test_each_order_stores_the_uuid_of_the_user_who_sent_it(api, make_user, headers, beef):
-    other, other_headers = make_user("cocina@brasaland.com")
+    # Un usuario de cocina con el local de la carne (Medellín Centro).
+    other, other_headers = make_user("cocina@brasaland.com", location_id=1)
 
     response = api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=2.0), headers=other_headers)
 
@@ -147,7 +209,8 @@ def test_exit_above_stock_is_400_with_message_and_writes_nothing(api, headers, b
     assert response.json() == {
         "error": {
             "code": "insufficient_stock",
-            "message": "Stock insuficiente para el ingrediente 'Falda de ternera'. Disponible: 50, solicitado: 60.",
+            "message": "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Centro. "
+            "Disponible: 50, solicitado: 60.",
         }
     }
     assert api.get(f"{BASE}/orders", headers=headers).json()["outbound"] == []
@@ -192,7 +255,7 @@ def test_orders_list_has_ingredient_data_and_only_schema_fields(api, headers, be
 
 
 def test_order_creation_returns_the_flat_projection(api, make_user, beef):
-    user, user_headers = make_user("cocina@brasaland.com")
+    user, user_headers = make_user("cocina@brasaland.com", location_id=1)
 
     response = api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=2.0, reason="waste"), headers=user_headers)
 
@@ -211,6 +274,11 @@ def test_order_creation_returns_the_flat_projection(api, make_user, beef):
         "location_id": exit_data()["location_id"],
         "created_at": body["created_at"],
         "user_uuid": user.id,
+        # El stock del local y su mínimo (PR 5, D6): la carne tenía 50 kg y el mínimo del kg es 40.
+        "location_stock_before": 50.0,
+        "location_stock_after": 48.0,
+        "min_quantity": 40.0,
+        "min_source": "unit",
     }
 
 

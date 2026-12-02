@@ -13,6 +13,7 @@ from app.domains.incidents.dependencies import get_incident_repository, get_repo
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.repository import LastAnalysisRepository
 from app.domains.inventory.cache import invalidate_inventory
+from app.domains.inventory.thresholds import THRESHOLDS_METADATA
 from app.domains.locations.service import locations_cache
 from app.domains.suppliers.dependencies import get_repository as get_supplier_repository
 from app.domains.suppliers.repository import SupplierRepository
@@ -21,7 +22,7 @@ from app.domains.tasks.queue import TaskQueue
 from app.domains.users import service as user_service
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
-from app.domains.users.models import Role, UserCreate
+from app.domains.users.models import Role, UserCreate, UserUpdate
 from app.main import app
 from brasaland_pipelines.repository import metadata as reporting_metadata
 from brasaland_reporting.router import weekly_cache
@@ -120,6 +121,8 @@ def inventory_engine(tmp_path):
     init_db(engine)
     # En Supabase, `locations` la crea y la llena la migración 004 (init_db no la conoce).
     seed_locations(engine)
+    # Y `stock_thresholds`, la 008 (mínimos por local; init_db tampoco la conoce).
+    THRESHOLDS_METADATA.create_all(engine)
     # Y las tablas de `reporting`, la 005: aquí, las mismas que define data/pipelines.
     reporting_metadata.create_all(engine)
     # Cada prueba tiene su propia base: las cachés en memoria del proceso (inventario, locales y reporte
@@ -176,10 +179,19 @@ def api():
 
 @pytest.fixture
 def make_user(auth_store):
-    """Crea un usuario y devuelve (usuario, cabeceras con su token). Por defecto, rol `user`."""
+    """Crea un usuario y devuelve (usuario, cabeceras con su token). Por defecto, rol `user` y sin local;
+    `location_id` le asigna uno (PR 5, D4)."""
 
-    def factory(email: str = "ana@brasaland.com", role: Role = Role.USER, password: str = "parrilla-segura", **profile):
+    def factory(
+        email: str = "ana@brasaland.com",
+        role: Role = Role.USER,
+        password: str = "parrilla-segura",
+        location_id: int | None = None,
+        **profile,
+    ):
         user, _ = user_service.create_user(auth_store, UserCreate(email=email, password=password, **profile), role=role)
+        if location_id is not None:
+            user = user_service.update_user(auth_store, user.id, UserUpdate(location_id=location_id))
         return user, {"Authorization": f"Bearer {create_access_token(user.id)}"}
 
     return factory

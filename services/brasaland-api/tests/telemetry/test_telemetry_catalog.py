@@ -66,3 +66,26 @@ def test_a_numeric_value_key_points_to_a_number_in_the_examples(schemas):
         assert check_properties(event) is None
         expected = example["properties"].get(entry.value)
         assert (to_row(event)["value"] is None) == (expected is None), event_type
+
+
+def test_the_stock_of_a_rejected_exit_may_be_negative_but_not_after_an_accepted_one(schemas):
+    # PR 5 (D2): un local puede tener más salidas que entradas de antes del stock por local, y una salida
+    # rechazada allí lleva ese stock (−5 en Medellín Laureles, verificado en Supabase). Una salida aceptada
+    # nunca deja el stock del local en negativo, así que `stock_after` conserva su mínimo.
+    events = schemas["definitions"]["events"]
+
+    def stock_property(event_type: str, name: str) -> dict:
+        return events[event_type]["properties"]["properties"]["properties"][name]
+
+    assert "minimum" not in stock_property("outbound_order_rejected", "available_quantity")
+    assert stock_property("outbound_order_created", "stock_after")["minimum"] == 0
+    assert stock_property("stock_waste_registered", "stock_after")["minimum"] == 0
+
+    example = {**events["outbound_order_rejected"]["examples"][0]}
+    example["properties"] = {**example["properties"], "available_quantity": -5}
+    parsed = parse_batch([example])
+
+    assert parsed.rejections == []
+    row = to_row(parsed.valid[0])
+    assert row["tags"]["available_quantity"] == -5
+    assert "solo hay -5" in row["message"]

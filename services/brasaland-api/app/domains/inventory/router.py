@@ -21,7 +21,7 @@ cabecera `X-Total-Count`.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from pydantic import TypeAdapter
 from sqlmodel import Session
 
@@ -30,14 +30,19 @@ from app.domains.auth.dependencies import get_current_user, require_manager_or_a
 from app.domains.inventory import price_alerts, service
 from app.domains.inventory.cache import orders_cache, orders_key, products_cache, products_key
 from app.domains.inventory.models import NAME_MAX_LENGTH
+from app.domains.inventory.permissions import ensure_can_set_minimum, ensure_can_use_location
 from app.domains.inventory.schemas import (
+    MAX_LOCATION_ID,
+    MIN_LOCATION_ID,
     Country,
     IngredientCreate,
     IngredientEntryCreate,
     IngredientEntryRead,
     IngredientExitCreate,
-    IngredientExitRead,
+    IngredientExitCreated,
     IngredientRead,
+    LocationStock,
+    MinimumUpdate,
     OrderFilters,
     OrdersRead,
     OrderType,
@@ -59,6 +64,37 @@ LOCATION = {
     },
     503: {"description": "No se pudo leer el catálogo de locales (`locations_unavailable`); no se escribe nada"},
 }
+THRESHOLDS = {
+    503: {"description": "No se pudieron leer los mínimos de stock (`stock_thresholds_unavailable`) o el catálogo de locales (`locations_unavailable`)"}
+}
+STOCK_LOCATION = {
+    422: {
+        "description": "Entrada inválida (`invalid_request`), o el local no está en el catálogo (`unknown_location`) "
+        "o no es del país del ingrediente (`location_country_mismatch`), con `details` en `location_id`"
+    },
+    **THRESHOLDS,
+}
+LocationQuery = Annotated[
+    int | None,
+    Query(
+        ge=MIN_LOCATION_ID,
+        le=MAX_LOCATION_ID,
+        description="Local (1–14): `stock_by_location` trae solo ese local, con su mínimo",
+    ),
+]
+ACCOUNT_LOCATION = {
+    403: {
+        "description": "La cuenta no tiene local asignado (`location_not_assigned`) o la orden es de otro local "
+        "(`location_not_allowed`); un admin puede usar cualquiera"
+    }
+}
+MINIMUM_FORBIDDEN = {
+    403: {
+        "description": "Un usuario no cambia mínimos (`forbidden`); un gerente, solo los de su local "
+        "(`location_not_assigned` o `location_not_allowed`)"
+    }
+}
+MinimumLocation = Annotated[int, Path(ge=MIN_LOCATION_ID, le=MAX_LOCATION_ID, description="Local (1–14)")]
 CACHED = {"X-Cache": {"description": "`HIT` si la respuesta salió de la caché; `MISS` si se consultó la base"}}
 TOTAL_COUNT = {
     "X-Total-Count": {
@@ -79,18 +115,23 @@ def cached_json(body: bytes, hit: bool) -> Response:
 @router.get(
     "/products",
     response_model=list[IngredientRead],
-    responses={**INVALID, 200: {"description": "Ingredientes con su stock", "headers": CACHED}},
+    responses={**STOCK_LOCATION, 200: {"description": "Ingredientes con su stock", "headers": CACHED}},
 )
 def list_products(
     country: Annotated[Country | None, Query(description='Filtra por mercado: "CO" o "US"')] = None,
+    location_id: LocationQuery = None,
     session: Session = Depends(get_db),
 ) -> Response:
-    """Lista los ingredientes con su `current_stock` calculado (entradas − salidas).
+    """Lista los ingredientes con su `current_stock` calculado (entradas − salidas de todos los locales)
+    y su stock en cada local con órdenes (`stock_by_location`), con el mínimo de cada uno.
 
-    Caché de 60 s por filtro de país; cualquier escritura del inventario la limpia.
+    Con `location_id`, solo los ingredientes del país de ese local, con su stock allí.
+
+    Caché de 60 s por filtro de país y local; cualquier escritura del inventario la limpia.
     """
     body, hit = products_cache.get_or_load(
-        products_key(country), lambda: INGREDIENT_LIST.dump_json(service.list_ingredients(session, country))
+        products_key(country, location_id),
+        lambda: INGREDIENT_LIST.dump_json(service.list_ingredients(session, country, location_id)),
     )
     return cached_json(body, hit)
 
@@ -106,44 +147,100 @@ def create_product(data: IngredientCreate, session: Session = Depends(get_db)) -
     return service.create_ingredient(session, data)
 
 
-@router.get("/products/{ingredient_id}", response_model=IngredientRead, responses={**NOT_FOUND, **INVALID})
-def get_product(ingredient_id: int, session: Session = Depends(get_db)) -> IngredientRead:
-    """Un ingrediente con su stock actual."""
-    return service.get_ingredient(session, ingredient_id)
+@router.get("/products/{ingredient_id}", response_model=IngredientRead, responses={**NOT_FOUND, **STOCK_LOCATION})
+def get_product(
+    ingredient_id: int, location_id: LocationQuery = None, session: Session = Depends(get_db)
+) -> IngredientRead:
+    """Un ingrediente con su stock actual (total y por local). Con `location_id`, el de ese local."""
+    return service.get_ingredient(session, ingredient_id, location_id)
 
 
 @router.post(
     "/orders/inbound",
     response_model=IngredientEntryRead,
     status_code=status.HTTP_201_CREATED,
-    responses={**NOT_FOUND, **LOCATION},
+    responses={**ACCOUNT_LOCATION, **NOT_FOUND, **LOCATION},
 )
 def create_inbound_order(
     data: IngredientEntryCreate,
     current_user: User = Depends(get_current_user),
     session: Session = Depends(get_db),
 ) -> IngredientEntryRead:
-    """Registra una entrega de proveedor (`IngredientEntry`), que suma stock."""
+    """Registra una entrega de proveedor (`IngredientEntry`), que suma stock.
+
+    Un gerente o un usuario solo en el local de su cuenta; un admin, en cualquiera (PR 5, D4).
+    """
+    ensure_can_use_location(current_user, data.location_id)
     return service.create_entry(session, data, current_user.id)
 
 
 @router.post(
     "/orders/outbound",
-    response_model=IngredientExitRead,
+    response_model=IngredientExitCreated,
     status_code=status.HTTP_201_CREATED,
     responses={
-        400: {"description": "La salida dejaría el stock en negativo (`insufficient_stock`); no se escribe nada"},
+        400: {
+            "description": "La salida dejaría en negativo el stock del ingrediente en su local "
+            "(`insufficient_stock`); no se escribe nada"
+        },
+        **ACCOUNT_LOCATION,
         **NOT_FOUND,
         **LOCATION,
+        503: {
+            "description": "No se pudo leer el catálogo de locales (`locations_unavailable`) o los mínimos de "
+            "stock (`stock_thresholds_unavailable`); no se escribe nada"
+        },
     },
 )
 def create_outbound_order(
     data: IngredientExitCreate,
     current_user: User = Depends(get_current_user),
     session: Session = Depends(get_db),
-) -> IngredientExitRead:
-    """Registra un consumo o una merma (`IngredientExit`), que resta stock."""
+) -> IngredientExitCreated:
+    """Registra un consumo o una merma (`IngredientExit`), que resta stock de su local.
+
+    La respuesta añade el stock del ingrediente en el local antes y después de la salida y su mínimo:
+    el backoffice sabe así si la salida hizo cruzar el mínimo, sin otra llamada.
+
+    Un gerente o un usuario solo en el local de su cuenta; un admin, en cualquiera (PR 5, D4).
+    """
+    ensure_can_use_location(current_user, data.location_id)
     return service.create_exit(session, data, current_user.id)
+
+
+@router.put(
+    "/products/{ingredient_id}/minimums/{location_id}",
+    response_model=LocationStock,
+    responses={**MINIMUM_FORBIDDEN, **NOT_FOUND, **STOCK_LOCATION},
+)
+def set_minimum(
+    ingredient_id: int,
+    location_id: MinimumLocation,
+    data: MinimumUpdate,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_db),
+) -> LocationStock:
+    """Fija el mínimo de stock del ingrediente en el local (PR 5, D5). Devuelve el stock y el mínimo de
+    ese local. Un admin, en cualquier local; un gerente, en el suyo."""
+    ensure_can_set_minimum(current_user, location_id)
+    return service.set_minimum(session, ingredient_id, location_id, data.min_quantity, current_user.id)
+
+
+@router.delete(
+    "/products/{ingredient_id}/minimums/{location_id}",
+    response_model=LocationStock,
+    responses={**MINIMUM_FORBIDDEN, **NOT_FOUND, **STOCK_LOCATION},
+)
+def reset_minimum(
+    ingredient_id: int,
+    location_id: MinimumLocation,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_db),
+) -> LocationStock:
+    """Quita el mínimo configurado: vuelve a regir el de la unidad (40 kg, 25 litros, 100 unidades).
+    Si no había ninguno, no cambia nada. Devuelve el stock y el mínimo de ese local."""
+    ensure_can_set_minimum(current_user, location_id)
+    return service.reset_minimum(session, ingredient_id, location_id)
 
 
 @router.get(

@@ -4,7 +4,7 @@ Respuesta técnica al RFI del equipo de gestión: qué datos vale la pena captur
 
 - **Entregables:** este documento y [`event-schemas.json`](event-schemas.json) (los esquemas de cada evento).
 - **Fuentes:** el briefing de Brasaland (métricas obligatorias, entidades y restricciones), el enunciado del RFI y el código actual del monorepo.
-- **Estado:** aprobado, con las revisiones de las fases de captura, almacenamiento y reporte técnico, y los cambios para el pipeline de desempeño de negocio (catálogo 1.3.0 de los esquemas). Incluye el catálogo, el envelope, los datos sensibles, la estrategia de entrega, los riesgos y exclusiones, las brechas con el modelo actual, la fase de captura en el backoffice, la fase de almacenamiento, una ficha por cada uno de los 44 eventos y la fase de reporte técnico.
+- **Estado:** aprobado, con las revisiones de las fases de captura, almacenamiento y reporte técnico, los cambios para el pipeline de desempeño de negocio y los del stock por local (catálogo 1.4.0 de los esquemas). Incluye el catálogo, el envelope, los datos sensibles, la estrategia de entrega, los riesgos y exclusiones, las brechas con el modelo actual, la fase de captura en el backoffice, la fase de almacenamiento, una ficha por cada uno de los 44 eventos y la fase de reporte técnico.
 - **Fase de captura:** implementada y verificada (2026-11-19). 34 de los 44 eventos se emiten desde el backoffice con una única función `track()`, al recibir la respuesta de la API que confirma o rechaza cada hecho; la sección 13.6 dice dónde se captura cada uno. Los 10 restantes esperan al emisor de la API (sección 13).
 - **Fase de almacenamiento:** el receptor guarda los eventos válidos en la tabla `telemetry_events` de Supabase y rechaza los demás uno a uno (sección 14).
 - **Fase de reporte técnico:** un pipeline en Python con Pandas calcula métricas operacionales por día sobre `telemetry_events`, y `GET /telemetry/report` las sirve con una cache de 60 s (sección 16).
@@ -145,7 +145,7 @@ Las hipótesis y las decisiones son las del briefing.
 ### 3.2 Decisiones de interpretación
 
 - **Una salida emite un único evento, según su motivo.** El briefing describe `outbound_order_created` como consumo "en la preparación de un plato" y `stock_waste_registered` como merma, y reserva `reason` para la merma. Por eso, una salida de consumo emite `outbound_order_created` y una de merma emite `stock_waste_registered`, nunca los dos. Así la merma no se cuenta también como consumo, y el total de órdenes de salida por día es la suma de ambos eventos.
-- **`stock_threshold_triggered` se emite al cruzar el mínimo, no en cada salida por debajo de él.** Una alerta repetida en cada consumo de un producto ya bajo no aporta nada nuevo y taparía las alertas nuevas. Si el stock se repone por encima del mínimo y vuelve a caer, se emite otra vez. **Mínimo en la fase de captura:** mientras no existan mínimos por local (brecha B3), se usa el umbral de stock bajo que ya muestra el backoffice para la unidad del producto (`LOW_STOCK_THRESHOLDS`: 40 kg, 25 litros, 100 unidades), sobre el stock global del producto.
+- **`stock_threshold_triggered` se emite al cruzar el mínimo, no en cada salida por debajo de él.** Una alerta repetida en cada consumo de un producto ya bajo no aporta nada nuevo y taparía las alertas nuevas. Si el stock se repone por encima del mínimo y vuelve a caer, se emite otra vez. **Mínimo y stock (desde la 2.0.0, PR 5):** los del local de la salida. El mínimo es el configurado para ese producto y local o, si no hay, el de su unidad (40 kg, 25 litros, 100 unidades); el stock de antes y de después y el mínimo vienen en el 201 de la salida (§18). Hasta la 1.0.0 (fase de captura, brecha B3) se usaban el stock global y el umbral por unidad del backoffice.
 - **Qué es un "intento de edición directa"** (`direct_stock_edit_rejected`). El sistema no ofrece ninguna forma de editar el stock, así que el intento se reconoce por cómo lo rechaza la API:
   1. `PUT`, `PATCH` o `DELETE` sobre `/api/v1/inventory/products/{id}` o sobre las rutas de órdenes: hoy responde **405** (`http_405`);
   2. un cuerpo de `POST /inventory/products`, `/orders/inbound` u `/orders/outbound` que incluya `current_stock` o `stock`: hoy responde **422** (`invalid_request`, error `extra_forbidden` en ese campo).
@@ -324,7 +324,7 @@ Todo evento, sea cual sea su emisor, es un objeto JSON con los campos siguientes
 | `sessionId` | string (UUID v4) o `null` | Sesión del navegador: un UUID que el backoffice crea **al iniciar sesión** y guarda en `sessionStorage` (uno por pestaña; una pestaña nueva con la sesión ya iniciada crea el suyo al validarla). Se borra al cerrar la sesión o cuando caduca. Viaja en la cabecera `X-Session-Id`. Es `null` antes del login (vistas públicas), en los procesos y en las peticiones que no vienen del backoffice. |
 | `userId` | string (UUID) o `null` | La cuenta que actúa: el `sub` del token (`User.id` en TinyDB). Es un identificador seudónimo, nunca el email ni el nombre. Es `null` si no hay usuario autenticado. Cada ficha (sección 15) indica qué valor lleva. |
 | `event_type` | string | El tipo del evento, con la taxonomía de la sección 2.3. Cada esquema de `event-schemas.json` lo fija con `const`. |
-| `schemaVersion` | string (SemVer) | Versión del esquema **de ese evento**. Todos empiezan en `1.0.0`. Sube la versión menor al añadir una propiedad opcional, y la mayor al quitar o renombrar una propiedad, cambiar su tipo o hacer obligatoria una que no lo era. |
+| `schemaVersion` | string (SemVer) | Versión del esquema **de ese evento**. Todos empiezan en `1.0.0`. Sube la versión menor al añadir una propiedad opcional, y la mayor al quitar o renombrar una propiedad, cambiar su tipo o hacer obligatoria una que no lo era. Un cambio de **significado** de una propiedad sube la menor si ninguna métrica del reporte la usa, y la mayor si la usa (§18). |
 | `requestId` | string (UUID v4) o `null` | Correlación entre el frontend, el backend y los logs. Lo crea el navegador por cada llamada a la API, en la cabecera `X-Request-Id`; el BFF lo reenvía; la API lo crea si falta, lo devuelve en la respuesta y lo pone en sus eventos y en su línea de `api.timing`. Es `null` si el evento no nace de una petición, como una vista o un proceso. |
 | `properties` | object | Los datos propios del evento. **Solo admite las claves del allowlist de su ficha**: el esquema lo impone con `additionalProperties: false`. |
 | `source` | string | Emisor: `api`, `bff`, `browser` o `process`. Es un añadido de este plan. |
@@ -565,14 +565,14 @@ Lo que necesita el sistema actual para emitir cada evento tal como lo define est
 
 | # | Eventos afectados | Qué falta hoy | Cambio propuesto |
 |---|---|---|---|
-| B3 | `stock_threshold_triggered` | No hay mínimos configurables, y el stock es global por ingrediente (decisión D7 del Hito 5), no por local. | Tabla `stock_thresholds` (`product_id`, `location_id`, `min_quantity`) y cálculo del stock **por local** (sumas filtradas por `location_id`) para evaluar el cruce tras cada salida. **Provisional en la fase de captura:** umbral de stock bajo del backoffice por unidad, sobre el stock global (§3.2). |
+| B3 | `stock_threshold_triggered` | No hay mínimos configurables, y el stock es global por ingrediente (decisión D7 del Hito 5), no por local. | Tabla `stock_thresholds` (`product_id`, `location_id`, `min_quantity`) y cálculo del stock **por local** (sumas filtradas por `location_id`) para evaluar el cruce tras cada salida. **Cerrada en el PR 5 (2026-12-02):** stock por local, mínimos por unidad con excepciones por local (migración 008) y el evento en la 2.0.0 (§18). |
 | B4 | `direct_stock_edit_rejected` | La API rechaza los intentos (405 y 422), pero no los distingue de otros errores. | En los manejadores de 405 y de validación de `app/core/errors.py`, detectar las rutas del inventario y el campo `current_stock`/`stock` en los errores `extra_forbidden`, y emitir el evento. |
 | B5 | `inbound_order_created`, `ingredient_price_variance_detected` | Las entradas no tienen coste unitario. | `unit_cost` obligatorio en `IngredientEntryCreate` y en la tabla (en la moneda del local), y una consulta de la media de 90 días por producto y proveedor. **Se cierra en la fase de captura** (`unit_cost`; la media la calcula el backoffice con `GET /orders`). |
 | B6 | `stock_waste_registered` | Las salidas solo distinguen `consumption`/`waste`, sin el motivo de la merma. | `waste_reason` (`expired`, `kitchen_error`, `theft_suspected`), obligatorio cuando `reason` = `waste` y prohibido en los consumos. El backoffice añade el desplegable al formulario de salida. **Se cierra en la fase de captura.** |
 | B7 | Todos los de inventario (`country`, `currency`) | No hay entidad de locales: `location_id` es un número sin país ni ciudad. | Tabla `locations` (`id` 1–14, `country`, `city`) en Supabase. `country` y `currency` salen del local de la orden. **Cerrada (2026-11-20, diseño del pipeline de desempeño de negocio, Fase 0):** migración 004 con las 14 sedes del briefing del gestor de incidencias (1–9 Colombia, 10–14 Florida) y `GET /api/v1/locations`; la API exige que el ingrediente sea del país del local, y el backoffice toma `country` y `currency` del local. Hasta entonces salían del país del ingrediente. |
 | B8 | `inbound_order_created`, `ingredient_price_variance_detected` | La entrada guarda el nombre del proveedor, no su id, y el directorio vive en TinyDB. | `supplier_id` en `IngredientEntry`, que referencia al directorio (más fácil tras migrar `suppliers` a PostgreSQL, ya pendiente). **Provisional en la fase de captura:** el backoffice obtiene el `id` del directorio por el nombre elegido, que es único. |
 | B9 | Validación de la instrumentación | La semilla actual no cubre el §5 del briefing (3 mermas con motivos distintos, 2 cruces de umbral, 1 variación de precio). | Ampliar `seed-inventory` en la fase de captura con esos casos, una vez cerradas B3, B5 y B6. |
-| B10 | `direct_stock_edit_rejected` (decisión "en los locales donde ocurre") | Las cuentas no tienen local asignado. Un `PATCH /products/{id}` no indica local. | `location_id` en el perfil del usuario, para atribuir el intento al local de quien lo hace. Hasta entonces, `location_id` solo se rellena si la petición lo trae. |
+| B10 | `direct_stock_edit_rejected` (decisión "en los locales donde ocurre") | Las cuentas no tienen local asignado. Un `PATCH /products/{id}` no indica local. | `location_id` en el perfil del usuario, para atribuir el intento al local de quien lo hace. **Cerrada en el PR 5 (2026-12-02):** `location_id` en la cuenta (junto al rol), que el evento usa si la petición no trae local (§18). |
 | B11 | Todos (`requestId`, `sessionId`) | El navegador no envía `X-Request-Id` ni `X-Session-Id`, el BFF no los reenvía y la API no los lee. | `lib/api-client.ts` añade las dos cabeceras; el BFF las copia; un middleware de la API lee o crea `X-Request-Id`, lo devuelve y lo pone en los eventos y en la línea de `api.timing`. **La fase de captura cierra `X-Request-Id`** (navegador, BFF y `api.timing`); `X-Session-Id` llega con el emisor de la API. |
 | B12 | `login_failed`, `password_reset_requested`; todos (`environment`) | No hay clave de huella ni variable de entorno de telemetría. | Variables `TELEMETRY_HASH_KEY` y `TELEMETRY_ENVIRONMENT` en `app/core/config.py` (obligatorias cuando la telemetría esté activa). |
 | B13 | `incident_report_exported` | El último análisis se guarda en memoria sin la hora en que se hizo. | Guardar `analyzed_at` junto al resultado en `LastAnalysisRepository`. |
@@ -666,7 +666,7 @@ Ningún componente llama a `track()` por su cuenta: los eventos salen de la capa
 | `ingredient_price_variance_detected` | **Obligatorio** | `lib/inventory.ts` (`createEntry`) | El coste se desvía más del 10 % de la media de 90 días (entradas del ingrediente, `GET /inventory/orders?type=inbound&ingredient_id=X`). La regla es `computePriceVariance`, que también muestra el aviso del formulario |
 | `outbound_order_created` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | 201 de una salida de consumo |
 | `stock_waste_registered` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | 201 de una salida de merma |
-| `stock_threshold_triggered` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | La salida hace cruzar el umbral de stock bajo |
+| `stock_threshold_triggered` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | La salida hace cruzar el mínimo de su local (stock y mínimo del 201, desde la 2.0.0) |
 | `direct_stock_edit_rejected` | **Obligatorio** | `lib/api-client.ts` → `lib/telemetry/api-events.ts` | 405 de "Ajustar stock" (`components/inventario/StockAdjustModal.tsx`) o 422 por `current_stock` |
 | `order_validation_failed` | Oportunidad | `lib/api-client.ts` → `api-events.ts` | 422 o 404 al registrar una orden |
 | `outbound_order_rejected` | Oportunidad | `lib/inventory.ts` (`createExit`) | 400 `insufficient_stock` |
@@ -819,7 +819,7 @@ Un local registra consumo de ingredientes en la preparación de un plato.
 | | |
 |---|---|
 | **Clasificación** | Obligatorio |
-| **Versión** | `1.0.0` |
+| **Versión** | `1.1.0` |
 | **Emisor** | Navegador (`source: browser`) |
 | **Se emite** | Al recibir el 201 de `POST /api/v1/inventory/orders/outbound` con motivo de consumo. Una salida de merma emite `stock_waste_registered` en su lugar. |
 | **`userId`** | Usuario autenticado (`sub` del token). |
@@ -840,7 +840,7 @@ Un local registra consumo de ingredientes en la preparación de un plato.
 | `quantity` | number (> 0) | sí | Cantidad de la orden, en `unit`. |
 | `unit` | enum: `kg`, `unidad`, `litro` | sí | Unidad de medida del producto. |
 | `currency` | enum: `COP`, `USD` | sí | Moneda del local (`COP` en Colombia, `USD` en Florida). Sin conversión. |
-| `stock_after` | number (≥ 0) | no | Stock del producto tras la salida, en `unit`. |
+| `stock_after` | number (≥ 0) | no | Stock del producto **en el local** tras la salida, en `unit` (desde la 1.1.0; antes, el global). |
 
 #### `stock_waste_registered`
 
@@ -849,7 +849,7 @@ Un local registra merma (producto vencido, error de cocina, o pérdida/robo).
 | | |
 |---|---|
 | **Clasificación** | Obligatorio |
-| **Versión** | `1.1.0` |
+| **Versión** | `1.2.0` |
 | **Emisor** | Navegador (`source: browser`) |
 | **Se emite** | Al recibir el 201 de `POST /api/v1/inventory/orders/outbound` con motivo de merma; `reason` es el `waste_reason` de la salida. `unit_cost` es el coste medio ponderado por cantidad de las entradas con coste de ese producto registradas hasta la merma, calculado con el historial de `GET /api/v1/inventory/orders`; se omite si no hay ninguna o el historial no responde. |
 | **`userId`** | Usuario autenticado (`sub` del token). |
@@ -872,7 +872,7 @@ Un local registra merma (producto vencido, error de cocina, o pérdida/robo).
 | `currency` | enum: `COP`, `USD` | sí | Moneda del local (`COP` en Colombia, `USD` en Florida). Sin conversión. |
 | `reason` | enum: `expired`, `kitchen_error`, `theft_suspected` | sí | Motivo de la merma, con los valores del briefing. |
 | `unit_cost` | number (> 0) | no | Coste por unidad del producto perdido, en `currency`: media ponderada por cantidad de sus entradas con coste (desde la versión 1.1.0). Sin él, la merma no tiene valor monetario. |
-| `stock_after` | number (≥ 0) | no | Stock del producto tras la merma, en `unit`. |
+| `stock_after` | number (≥ 0) | no | Stock del producto **en el local** tras la merma, en `unit` (desde la 1.2.0; antes, el global). |
 
 #### `stock_threshold_triggered`
 
@@ -881,9 +881,9 @@ El stock de un producto cae por debajo del mínimo configurado para ese local.
 | | |
 |---|---|
 | **Clasificación** | Obligatorio |
-| **Versión** | `1.0.0` |
+| **Versión** | `2.0.0` |
 | **Emisor** | Navegador (`source: browser`) |
-| **Se emite** | Al recibir el 201 de una salida que hace cruzar el mínimo: stock antes ≥ `threshold_quantity` y después < `threshold_quantity`. Mientras no haya mínimos por local (brecha B3), el mínimo es el umbral de stock bajo del backoffice para la unidad del producto (`LOW_STOCK_THRESHOLDS`) y el stock es el global del producto. |
+| **Se emite** | Al recibir el 201 de una salida que hace cruzar el mínimo de su local: `location_stock_before` ≥ `min_quantity` y `location_stock_after` < `min_quantity`, los tres de la respuesta, calculados por la API en la misma transacción que la regla del 400. El mínimo es el configurado para ese producto y local o, si no hay, el de su unidad (§18). La 1.0.0 usaba el stock global y el umbral por unidad del backoffice. |
 | **`userId`** | Usuario autenticado (`sub` del token). |
 | **`sessionId`** | Sesión del navegador: se crea al iniciar sesión; `null` en las vistas públicas (antes del login). |
 | **`requestId`** | Id de la llamada a la API que confirma o rechaza el hecho (`X-Request-Id`, creado por `lib/api-client.ts`). |
@@ -898,10 +898,11 @@ El stock de un producto cae por debajo del mínimo configurado para ese local.
 | `country` | enum: `CO`, `US` | sí | País del local: `CO` (Colombia) o `US` (Florida). Nunca el idioma de la interfaz. |
 | `product_id` | integer (≥ 1) | sí | Id del producto (hoy `Ingredient.id`). |
 | `product_category` | enum: `proteína`, `vegetal`, `salsa`, `bebida`, `empaque`, `limpieza` | sí | Categoría del producto, con los valores del briefing (hoy `meat`→`proteína`, `produce`→`vegetal`, `sauce`→`salsa`, `beverage`→`bebida`, `packaging`→`empaque`, `cleaning`→`limpieza`). |
-| `quantity` | number (≥ 0) | sí | Stock resultante tras la salida que cruzó el mínimo, en `unit`. |
+| `quantity` | number (≥ 0) | sí | Stock del producto en el local tras la salida que cruzó el mínimo, en `unit`. |
 | `unit` | enum: `kg`, `unidad`, `litro` | sí | Unidad de medida del producto. |
 | `currency` | enum: `COP`, `USD` | sí | Moneda del local (`COP` en Colombia, `USD` en Florida). Sin conversión. |
-| `threshold_quantity` | number (> 0) | sí | Mínimo configurado para ese producto y local, en `unit`. |
+| `threshold_quantity` | number (> 0) | sí | Mínimo del producto en ese local, en `unit`: el configurado o el de su unidad. |
+| `threshold_source` | enum: `unit`, `configured` | no | De dónde sale `threshold_quantity` (desde la 2.0.0, que la envía siempre): el de la unidad o el fijado para el local. Opcional para que las 1.0.0 de una pestaña abierta antes del cambio sigan siendo válidas. |
 | `trigger_order_id` | integer (≥ 1) | sí | Id de la salida que provocó el cruce. |
 
 #### `direct_stock_edit_rejected`
@@ -924,7 +925,7 @@ Un usuario intenta modificar el stock directamente (fuera de una orden) y el sis
 
 | Propiedad | Tipo | Obligatoria | Descripción |
 |---|---|---|---|
-| `location_id` | integer (1–14) | no | Local, si la petición lo indica (cuerpo de una orden). Una edición sobre `/products/{id}` no lleva local. |
+| `location_id` | integer (1–14) | no | Local de la orden si la petición lo trae; si no, el de la cuenta que lo intentó (PR 5, brecha B10). Sin ninguno de los dos, no va. |
 | `country` | enum: `CO`, `US` | no | País del producto, si se identifica uno. |
 | `product_id` | integer (≥ 1) | no | Producto, si la ruta o el cuerpo lo identifican. |
 | `product_category` | enum: `proteína`, `vegetal`, `salsa`, `bebida`, `empaque`, `limpieza` | no | Categoría del producto, con los valores del briefing (hoy `meat`→`proteína`, `produce`→`vegetal`, `sauce`→`salsa`, `beverage`→`bebida`, `packaging`→`empaque`, `cleaning`→`limpieza`). |
@@ -1007,7 +1008,7 @@ La API rechaza una salida porque supera el stock disponible.
 | | |
 |---|---|
 | **Clasificación** | Oportunidad identificada |
-| **Versión** | `1.0.0` |
+| **Versión** | `1.1.0` |
 | **Emisor** | Navegador (`source: browser`) |
 | **Se emite** | Al recibir 400 `insufficient_stock` de `POST /api/v1/inventory/orders/outbound` (no se escribió nada). `available_quantity` es el stock que mostraba el formulario. |
 | **`userId`** | Usuario autenticado (`sub` del token). |
@@ -1027,7 +1028,7 @@ La API rechaza una salida porque supera el stock disponible.
 | `quantity` | number (> 0) | sí | Cantidad que se intentó sacar, en `unit`. |
 | `unit` | enum: `kg`, `unidad`, `litro` | sí | Unidad de medida del producto. |
 | `currency` | enum: `COP`, `USD` | sí | Moneda del local (`COP` en Colombia, `USD` en Florida). Sin conversión. |
-| `available_quantity` | number (≥ 0) | sí | Stock disponible en ese momento, en `unit`. |
+| `available_quantity` | number | sí | Stock del producto en el local de la salida en ese momento, en `unit` (desde la 1.1.0; antes, el global). Puede ser negativo por órdenes anteriores al stock por local (§18). |
 | `outbound_type` | enum: `consumption`, `waste` | sí | Tipo de salida intentada. |
 
 #### `product_created`
@@ -1995,3 +1996,13 @@ El pipeline semanal por local (diseño en `data/pipelines/PIPELINE_DESIGN.md`) v
 - **Mermas anteriores.** Las 1.0.0 siguen siendo válidas en `telemetry_events`; el pipeline las cuenta con coste 0 y lo registra en el log de la corrida.
 - **`inbound_order_created`.** Su disparo ya no dice que `country` y `currency` salen del ingrediente: salen del local de la orden desde que se cerró la brecha B7 (§12.2). Es una corrección del texto, no del esquema.
 - **Catálogo:** `urn:brasaland:telemetry:event-schemas:1.3.0`. Los catálogos generados de la API (`uv run telemetry-catalog`) y del backoffice (`npm run telemetry:catalog`) se regeneran con él.
+
+## 18. Cambios por el stock y los mínimos por local (PR 5)
+
+Cierra las brechas B3 y B10 (§12). El stock pasa a ser por local en todo lo operativo, con el total del briefing como campo aparte, y el KPI "frecuencia de quiebre de stock" mide por fin lo que pide: las veces que el stock de un ingrediente **en un local** cae por debajo de **su mínimo configurado**.
+
+- **`stock_threshold_triggered` 2.0.0.** El stock (`quantity`) y el mínimo (`threshold_quantity`) son los del local de la salida. El mínimo es el configurado para ese producto y local (`stock_thresholds`, migración 008) o, si no hay, el de su unidad (40 kg, 25 litros, 100 unidades, ahora definidos en la API). El backoffice ya no pide el stock después: el 201 de la salida trae `location_stock_before`, `location_stock_after`, `min_quantity` y `min_source`, calculados en la misma transacción que la regla del 400, así que el cruce no tiene carreras con otras salidas. Nueva `threshold_source` (`unit` o `configured`), opcional en el esquema para que una pestaña abierta antes del cambio no pierda eventos (el receptor comprueba las propiedades obligatorias, no la versión).
+- **`stock_after` y `available_quantity` pasan a ser del local** (decisión D9 del PR 5): `outbound_order_created` 1.1.0, `stock_waste_registered` 1.2.0 y `outbound_order_rejected` 1.1.0. No cambian de nombre ni de tipo, pero sí de significado: quien analice los datos distingue el stock global del local por la versión. `available_quantity` admite negativos: un local con más salidas que entradas de antes del PR 5 (Medellín Laureles) da, por ejemplo, −5. **Regla añadida a §7 (envelope, `schemaVersion`):** un cambio de significado de una propiedad sube la versión menor si ninguna métrica del reporte la usa (estas no las lee el pipeline), y la mayor si la usa (`stock_threshold_triggered`).
+- **`direct_stock_edit_rejected`.** `location_id` es el local de la orden si la petición lo trae y, si no, el de la cuenta que lo intentó (`location_id` de `GET /auth/me`, que el navegador guarda con el rol). Su versión no cambia: la propiedad ya existía, opcional, con ese mismo sentido.
+- **Pipeline.** Cuenta los `stock_threshold_triggered` por local y semana sin mirar la versión, así que acepta la 2.0.0 sin cambios. Las semanas anteriores al despliegue del PR 5 se midieron con el criterio provisional (stock global y umbral por unidad); la versión de cada evento lo distingue.
+- **Catálogo:** `urn:brasaland:telemetry:event-schemas:1.4.0`. Los catálogos generados de la API (`uv run telemetry-catalog`) y del backoffice (`npm run telemetry:catalog`) se regeneran con él.

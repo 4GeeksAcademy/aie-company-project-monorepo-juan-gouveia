@@ -39,7 +39,7 @@ export const TELEMETRY_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     ]
   },
   "outbound_order_created": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "required": [
       "order_id",
       "location_id",
@@ -63,7 +63,7 @@ export const TELEMETRY_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     ]
   },
   "stock_waste_registered": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "required": [
       "order_id",
       "location_id",
@@ -90,7 +90,7 @@ export const TELEMETRY_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     ]
   },
   "stock_threshold_triggered": {
-    "version": "1.0.0",
+    "version": "2.0.0",
     "required": [
       "location_id",
       "country",
@@ -111,7 +111,8 @@ export const TELEMETRY_CATALOG: Readonly<Record<string, CatalogEntry>> = {
       "unit",
       "currency",
       "threshold_quantity",
-      "trigger_order_id"
+      "trigger_order_id",
+      "threshold_source"
     ]
   },
   "direct_stock_edit_rejected": {
@@ -193,7 +194,7 @@ export const TELEMETRY_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     ]
   },
   "outbound_order_rejected": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "required": [
       "location_id",
       "country",

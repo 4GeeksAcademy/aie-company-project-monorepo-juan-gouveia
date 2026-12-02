@@ -12,10 +12,10 @@ import {
   wasteUnitCost,
 } from "@/lib/telemetry/inventory-events";
 import { apiRouteTemplate } from "@/lib/telemetry/routes";
-import type { Ingredient, IngredientEntry, IngredientExit } from "@/types/inventory";
+import type { Ingredient, IngredientEntry, IngredientExit, IngredientExitCreated, MinSource } from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
-const BEEF: Ingredient = { id: 12, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 52 };
+const BEEF: Ingredient = { id: 12, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 52, stock_by_location: [] };
 const PORK_US: Ingredient = { ...BEEF, id: 13, sku: "BRS-PORK-001", country: "US" };
 const ENVIGADO: Location = { id: 3, code: "medellin_envigado", name: "Medellín Envigado", city: "Medellín", country: "CO", currency: "COP" };
 const DORAL: Location = { id: 10, code: "miami_doral", name: "Miami Doral", city: "Miami", country: "US", currency: "USD" };
@@ -24,6 +24,11 @@ const PROJECTION = { ingredient_id: 12, ingredient_name: "Falda de ternera", ing
 
 function entry(id: number, unitCost: number | null, createdAt = "2026-11-19T10:00:00Z", supplier = "Carnes del Valle S.A."): IngredientEntry {
   return { id, ...PROJECTION, quantity: 20, location_id: 3, created_at: createdAt, user_uuid: USER, supplier_name: supplier, unit_cost: unitCost };
+}
+
+// Resta sin ruido de coma flotante (43 − 38 = 5; 40 − 39.7 = 0.3).
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
 }
 
 function exit(id: number, quantity: number, reason: "consumption" | "waste" = "consumption"): IngredientExit {
@@ -166,26 +171,46 @@ describe("unit_cost de una merma", () => {
   });
 });
 
-describe("stock_threshold_triggered", () => {
-  it("se emite al cruzar el umbral de la unidad (40 kg): antes ≥ 40 y después < 40", () => {
-    expect(thresholdProperties(exit(20, 5), BEEF, ENVIGADO, 38)).toEqual({
+describe("stock_threshold_triggered 2.0.0 (stock y mínimo del local, del 201 de la salida)", () => {
+  // La salida tal como la confirma la API: con el stock del local antes y después y su mínimo.
+  function created(id: number, before: number, after: number, minimum = 40, source: MinSource = "unit"): IngredientExitCreated {
+    return {
+      ...exit(id, round3(before - after)),
+      location_stock_before: before,
+      location_stock_after: after,
+      min_quantity: minimum,
+      min_source: source,
+    };
+  }
+
+  it("se emite al cruzar el mínimo del local: antes ≥ mínimo y después < mínimo", () => {
+    expect(thresholdProperties(created(20, 43, 38), BEEF, ENVIGADO)).toEqual({
       ...productFields(BEEF, ENVIGADO),
       quantity: 38,
       threshold_quantity: 40,
+      threshold_source: "unit",
       trigger_order_id: 20,
     });
   });
 
-  it("también si la salida empieza justo en el umbral", () => {
-    expect(thresholdProperties(exit(20, 0.3), BEEF, ENVIGADO, 39.7)).not.toBeNull();
+  it("con el mínimo configurado para el local y su origen", () => {
+    expect(thresholdProperties(created(21, 62, 56, 60, "configured"), BEEF, ENVIGADO)).toMatchObject({
+      quantity: 56,
+      threshold_quantity: 60,
+      threshold_source: "configured",
+    });
+  });
+
+  it("también si la salida empieza justo en el mínimo", () => {
+    expect(thresholdProperties(created(22, 40, 39.7), BEEF, ENVIGADO)).not.toBeNull();
   });
 
   it("no se repite si el stock ya estaba por debajo", () => {
-    expect(thresholdProperties(exit(21, 2), BEEF, ENVIGADO, 30)).toBeNull();
+    expect(thresholdProperties(created(23, 32, 30), BEEF, ENVIGADO)).toBeNull();
   });
 
   it("no se emite si sigue por encima", () => {
-    expect(thresholdProperties(exit(22, 2), BEEF, ENVIGADO, 45)).toBeNull();
+    expect(thresholdProperties(created(24, 47, 45), BEEF, ENVIGADO)).toBeNull();
   });
 });
 

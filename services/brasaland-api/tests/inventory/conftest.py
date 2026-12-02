@@ -22,8 +22,9 @@ def session(inventory_engine):
 
 @pytest.fixture
 def user(make_user):
-    """Usuario autenticado de TinyDB que registra las órdenes."""
-    created, _ = make_user("operaciones@brasaland.com", role=Role.MANAGER)
+    """Usuario autenticado de TinyDB que registra las órdenes: un admin, que puede usar cualquier local
+    (PR 5, D4). Los permisos por rol y local están en `test_account_location.py`."""
+    created, _ = make_user("operaciones@brasaland.com", role=Role.ADMIN)
     return created
 
 

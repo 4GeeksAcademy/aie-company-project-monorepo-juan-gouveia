@@ -10,6 +10,8 @@ import {
   listIngredientEntries,
   listIngredients,
   listOrders,
+  resetMinimum,
+  setMinimum,
 } from "@/lib/inventory";
 
 jest.mock("@/lib/auth/token", () => ({
@@ -70,6 +72,19 @@ describe("lecturas", () => {
 
     await expect(getIngredient(1)).resolves.toMatchObject({ current_stock: 52 });
     expect(lastRequest().url).toBe("/api/inventory/products/1");
+  });
+
+  it("con local, las dos lecturas piden el stock de ese local (PR 5)", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse([]));
+
+    await listIngredients(undefined, 2);
+    expect(lastRequest().url).toBe("/api/inventory/products?location_id=2");
+    await listIngredients("CO", 2);
+    expect(lastRequest().url).toBe("/api/inventory/products?country=CO&location_id=2");
+    await getIngredient(1, 10);
+    expect(lastRequest().url).toBe("/api/inventory/products/1?location_id=10");
+    await listIngredients(undefined, null);
+    expect(lastRequest().url).toBe("/api/inventory/products");
   });
 
   it("listOrders sin parámetros pide GET /api/inventory/orders (todas) y lee el total", async () => {
@@ -183,5 +198,43 @@ describe("errores de la API", () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
 
     await expect(listOrders()).rejects.toMatchObject({ status: 0, code: "network_error" });
+  });
+});
+
+describe("mínimos por local (PR 5, D5)", () => {
+  const LOCATION = { location_id: 1, stock: 35, min_quantity: 60, min_source: "configured" };
+
+  it("setMinimum hace PUT con el mínimo y devuelve el stock del local", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(LOCATION));
+
+    await expect(setMinimum(1, 1, 60)).resolves.toEqual(LOCATION);
+    const request = lastRequest();
+    expect([request.method, request.url, request.body]).toEqual([
+      "PUT",
+      "/api/inventory/products/1/minimums/1",
+      { min_quantity: 60 },
+    ]);
+    expect(request.headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("resetMinimum hace DELETE sobre la misma ruta, sin cuerpo", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ...LOCATION, min_quantity: 40, min_source: "unit" }));
+
+    await expect(resetMinimum(1, 1)).resolves.toMatchObject({ min_source: "unit" });
+    expect([lastRequest().method, lastRequest().url, lastRequest().body]).toEqual([
+      "DELETE",
+      "/api/inventory/products/1/minimums/1",
+      undefined,
+    ]);
+  });
+
+  it("el 403 de otro local llega con el mensaje de la API", async () => {
+    const message = "Tu cuenta solo puede trabajar con el local 2.";
+    fetchMock.mockResolvedValue(jsonResponse({ error: { code: "location_not_allowed", message } }, 403));
+
+    const error = await setMinimum(1, 1, 60).catch((e) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 403, code: "location_not_allowed", message });
   });
 });
