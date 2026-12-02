@@ -1,5 +1,7 @@
 import { ApiError, apiJson, apiJsonWithRequestId, apiJsonWithTotal, jsonBody } from "@/lib/api-client";
+import { PRICE_ALERTS_READERS_ONLY_MESSAGE, priceAlertsQuery, type PriceAlertFilters } from "@/lib/inventory-price-alerts";
 import { track } from "@/lib/telemetry";
+import { TELEMETRY_ENVIRONMENT, type TelemetryEnvironment } from "@/lib/telemetry/config";
 import {
   entryPriceVariance,
   inboundOrderProperties,
@@ -21,6 +23,7 @@ import type {
   OrdersPage,
   OrdersQuery,
   OrdersResponse,
+  PriceAlert,
 } from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
@@ -191,4 +194,22 @@ export async function listOrders(query: OrdersQuery = {}): Promise<OrdersPage> {
 // histórico de costes que usa la telemetría, sin descargar el historial entero.
 export async function listIngredientEntries(ingredientId: number): Promise<IngredientEntry[]> {
   return (await listOrders({ ingredientId, type: "inbound" })).orders.inbound;
+}
+
+// GET /inventory/price-alerts: las alertas de precio del periodo, de la más reciente a la más antigua
+// (PR 4, D3–D6). Un 403 (rol sin permiso, D5) llega con su propio mensaje y no cierra la sesión.
+export async function listPriceAlerts(
+  filters: PriceAlertFilters,
+  environment: TelemetryEnvironment = TELEMETRY_ENVIRONMENT
+): Promise<PriceAlert[]> {
+  try {
+    return await apiJson<PriceAlert[]>(`${INVENTORY_PATH}/price-alerts?${priceAlertsQuery(filters, environment)}`, {
+      fallback: "no se pudieron cargar las alertas de precio",
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403 && error.code !== "inactive_user") {
+      throw new ApiError(PRICE_ALERTS_READERS_ONLY_MESSAGE, 403, error.code, [], error.requestId);
+    }
+    throw error;
+  }
 }

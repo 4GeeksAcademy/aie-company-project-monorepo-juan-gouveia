@@ -91,3 +91,32 @@ export interface IngredientExitInput {
   waste_reason?: WasteReason;
   location_id: number;
 }
+
+// --- Alertas de precio (GET /inventory/price-alerts) ---------------------------------------------
+
+// Periodo de la consulta, en días (7, 30 o 90).
+export type PriceAlertWindow = 7 | 30 | 90;
+
+// "up": solo subidas (lo que cuenta el reporte semanal); "down": solo bajadas; "all": las dos.
+export type PriceAlertDirection = "up" | "down" | "all";
+
+// Una alerta: un evento `ingredient_price_variance_detected` con los nombres de su producto y su
+// proveedor. `product_name`/`product_sku` son null si el ingrediente ya no existe; `supplier_name`,
+// si la entrada ya no existe.
+export interface PriceAlert {
+  order_id: number;
+  timestamp: string;
+  location_id: number;
+  country: Country;
+  currency: "COP" | "USD";
+  product_id: number;
+  product_name: string | null;
+  product_sku: string | null;
+  unit: string;
+  supplier_id: number | null;
+  supplier_name: string | null;
+  unit_cost: number;
+  historical_avg_unit_cost: number;
+  variance_pct: number;
+  history_sample_size: number;
+}

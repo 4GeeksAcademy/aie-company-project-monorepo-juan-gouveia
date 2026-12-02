@@ -34,6 +34,12 @@ export const toolSections: ToolSection[] = [
         name: "Inventario",
         description: "Stock actual de cada ingrediente, registro de entradas y salidas, e historial de órdenes.",
       },
+      {
+        href: "/inventario/alertas-precio",
+        name: "Alertas de precio",
+        description:
+          "Ingredientes cuyo coste se desvió más de un 10 % de la media de 90 días de su proveedor, con cada alerta. Para administradores y gerentes.",
+      },
     ],
   },
   {

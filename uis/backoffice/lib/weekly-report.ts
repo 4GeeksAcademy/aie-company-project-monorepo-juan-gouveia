@@ -70,6 +70,8 @@ export interface KpiDefinition {
   // "Qué mide", del briefing.
   measures: string;
   kind: KpiKind;
+  // Enlace a una vista con el detalle del KPI, si la hay.
+  detail?: { href: string; label: string };
 }
 
 export const KPIS: KpiDefinition[] = [
@@ -104,6 +106,8 @@ export const KPIS: KpiDefinition[] = [
     label: "Frecuencia de alertas de precio",
     measures: "Cuántas veces durante la semana el costo de un ingrediente subió de forma anómala respecto a su histórico.",
     kind: "count",
+    // Qué ingrediente y qué proveedor: la página de alertas de precio (PR 4, D3).
+    detail: { href: "/inventario/alertas-precio", label: "Ver qué ingredientes y proveedores" },
   },
 ];
 

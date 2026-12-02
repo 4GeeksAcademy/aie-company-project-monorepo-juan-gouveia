@@ -3,17 +3,19 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-// Las cuatro vistas del inventario (decisión F2).
+// Las cuatro vistas del inventario (decisión F2) y las alertas de precio para Compras (PR 4, D3).
 const SECTIONS = [
   { href: "/inventario/ingredientes", label: "Ingredientes" },
   { href: "/inventario/ordenes/entrada", label: "Registrar entrada" },
   { href: "/inventario/ordenes/salida", label: "Registrar salida" },
   { href: "/inventario/ordenes", label: "Historial de órdenes" },
+  { href: "/inventario/alertas-precio", label: "Alertas de precio" },
 ];
 
 // Pestañas entre las vistas del inventario. La activa se compara con la ruta exacta, porque
-// /inventario/ordenes es prefijo de las rutas de entrada y salida. En móvil van en dos líneas de dos
-// (con una sola fila desplazable, "Historial de órdenes" quedaba fuera de la vista); desde sm, en una.
+// /inventario/ordenes es prefijo de las rutas de entrada y salida. En móvil van en una rejilla de dos
+// columnas (con una sola fila desplazable, "Historial de órdenes" quedaba fuera de la vista); desde
+// sm, en una línea.
 export default function InventoryNav() {
   const pathname = usePathname();
 

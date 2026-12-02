@@ -11,11 +11,12 @@ describe("toolSections", () => {
     ]);
   });
 
-  it("agrupa las tres herramientas de incidencias y las tres internas", () => {
+  it("agrupa las herramientas de cada sección", () => {
     const byName = Object.fromEntries(toolSections.map((section) => [section.name, section.tools.map((tool) => tool.href)]));
     expect(byName.Incidencias).toEqual(["/incidencias", "/gestor-incidencias", "/gestor-incidencias/nueva"]);
     expect(byName.Herramientas).toEqual(["/talento", "/funciones", "/telemetria"]);
     expect(byName.Reportes).toEqual(["/reporte-semanal"]);
+    expect(byName.Inventario).toEqual(["/inventario/ingredientes", "/inventario/alertas-precio"]);
   });
 
   it("no tiene secciones vacías", () => {
@@ -24,8 +25,8 @@ describe("toolSections", () => {
 });
 
 describe("tools", () => {
-  it("reúne las 9 herramientas, sin rutas repetidas", () => {
-    expect(tools).toHaveLength(9);
-    expect(new Set(tools.map((tool) => tool.href)).size).toBe(9);
+  it("reúne las 10 herramientas, sin rutas repetidas", () => {
+    expect(tools).toHaveLength(10);
+    expect(new Set(tools.map((tool) => tool.href)).size).toBe(10);
   });
 });
