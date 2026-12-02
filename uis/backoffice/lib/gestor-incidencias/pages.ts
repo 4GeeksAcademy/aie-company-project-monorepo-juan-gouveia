@@ -18,9 +18,23 @@ export function nextOffset(items: IncidentListItem[], filters: IncidentFilters):
 }
 
 // Total que se muestra: el de la API más las incidencias en pantalla que ya no cumplen el filtro.
-// Así "Mostrando X de Y" nunca da X > Y, y quedan más páginas mientras X < Y.
+// Así "Mostrando X de Y" nunca da X > Y, y quedan más páginas mientras X < Y. `page.total` debe
+// descontar ya esas incidencias, como lo haría la API: `replaceInPage` lo mantiene así.
 export function shownTotal(page: IncidentPage, filters: IncidentFilters): number {
   return page.total + page.items.length - nextOffset(page.items, filters);
+}
+
+// Sustituye una incidencia cargada (cambio de estado, su reversión o la respuesta de la API) y ajusta
+// el total como lo haría la API: −1 si deja de cumplir el filtro, +1 si vuelve a cumplirlo. Sin ese
+// ajuste, el total de la carga anterior al cambio contaría dos veces la que salió del filtro.
+export function replaceInPage(page: IncidentPage, updated: IncidentListItem, filters: IncidentFilters): IncidentPage {
+  const previous = page.items.find((incident) => incident.id === updated.id);
+  if (!previous) return page;
+  const delta = Number(stillMatches(updated, filters)) - Number(stillMatches(previous, filters));
+  return {
+    items: page.items.map((incident) => (incident.id === updated.id ? updated : incident)),
+    total: page.total + delta,
+  };
 }
 
 // Añade una página a las cargadas. Si se registró una incidencia entre dos peticiones, la página

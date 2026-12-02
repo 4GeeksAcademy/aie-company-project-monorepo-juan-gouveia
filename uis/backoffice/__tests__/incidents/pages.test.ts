@@ -1,6 +1,6 @@
 // Páginas del gestor de incidencias (lib/gestor-incidencias/pages.ts): el `offset` de la página
 // siguiente, el total que se muestra y la unión de páginas sin repetidas.
-import { appendPage, nextOffset, shownTotal } from "@/lib/gestor-incidencias/pages";
+import { appendPage, nextOffset, replaceInPage, shownTotal } from "@/lib/gestor-incidencias/pages";
 import type { IncidentFilters, IncidentListItem, IncidentStatus } from "@/types/incident-manager";
 
 const NO_FILTERS: IncidentFilters = { status: "", origin: "", branch: "" };
@@ -78,5 +78,39 @@ describe("appendPage", () => {
       [2, "in_progress"],
       [1, "open"],
     ]);
+  });
+});
+
+describe("replaceInPage", () => {
+  test("con filtro de estado, una que sale del filtro descuenta 1 del total y el total mostrado no cambia", () => {
+    const page = { items: [incident(2), incident(1)], total: 806 };
+
+    const changed = replaceInPage(page, incident(2, "in_progress"), OPEN_ONLY);
+
+    expect(changed.items.map((item) => item.status)).toEqual(["in_progress", "open"]);
+    expect(changed.total).toBe(805);
+    expect(shownTotal(changed, OPEN_ONLY)).toBe(806);
+  });
+
+  test("al revertir el cambio vuelve a sumar 1", () => {
+    const changed = replaceInPage({ items: [incident(2), incident(1)], total: 806 }, incident(2, "in_progress"), OPEN_ONLY);
+
+    expect(replaceInPage(changed, incident(2, "open"), OPEN_ONLY).total).toBe(806);
+  });
+
+  test("la respuesta de la API con el mismo estado no vuelve a descontar", () => {
+    const changed = replaceInPage({ items: [incident(2)], total: 10 }, incident(2, "in_progress"), OPEN_ONLY);
+
+    expect(replaceInPage(changed, incident(2, "in_progress"), OPEN_ONLY).total).toBe(9);
+  });
+
+  test("sin filtro de estado, el total no cambia", () => {
+    expect(replaceInPage({ items: [incident(2)], total: 10 }, incident(2, "resolved"), NO_FILTERS).total).toBe(10);
+  });
+
+  test("una incidencia que no está cargada no cambia nada", () => {
+    const page = { items: [incident(2)], total: 10 };
+
+    expect(replaceInPage(page, incident(7, "resolved"), OPEN_ONLY)).toBe(page);
   });
 });

@@ -168,6 +168,9 @@ describe("useIncidents", () => {
     await act(async () => {
       await result.current.changeStatus(incident(100), "in_progress");
     });
+    // El recuento no se mueve: la 100 sigue en pantalla y la API ya no la cuenta (antes subía a 121).
+    expect(result.current.total).toBe(120);
+    expect(result.current.apiTotal).toBe(119);
     // La API ya no cuenta la 100 entre las abiertas: 119, pero la lista sigue mostrando 120 filas.
     listMock.mockResolvedValueOnce({ items: range(70, 22), total: 119 });
     await act(async () => result.current.loadMore());
@@ -175,5 +178,19 @@ describe("useIncidents", () => {
     expect(listMock).toHaveBeenLastCalledWith({ status: "open", origin: "", branch: "" }, { offset: 49 });
     expect(result.current.incidents).toHaveLength(99);
     expect(result.current.total).toBe(120);
+  });
+
+  test("con filtro de estado, si la API rechaza el cambio el recuento queda como estaba", async () => {
+    const result = await mount({ items: range(120, 71), total: 120 });
+    listMock.mockResolvedValueOnce({ items: range(120, 71), total: 120 });
+    await act(async () => result.current.updateFilter("status", "open"));
+    updateMock.mockRejectedValueOnce(new ApiError("Transición no válida.", 400, "invalid_transition"));
+
+    await act(async () => {
+      await result.current.changeStatus(incident(100), "in_progress");
+    });
+
+    expect(result.current.incidents.find((item) => item.id === 100)?.status).toBe("open");
+    expect([result.current.total, result.current.apiTotal]).toEqual([120, 120]);
   });
 });

@@ -3,7 +3,7 @@ import { useAsyncData } from "@/hooks/useAsyncData";
 import { INCIDENT_PAGE_SIZE, listIncidents, updateIncidentStatus } from "@/lib/gestor-incidencias/api";
 import { track } from "@/lib/telemetry";
 import { pageExtendedProperties } from "@/lib/telemetry/navigation";
-import { appendPage, nextOffset, shownTotal } from "@/lib/gestor-incidencias/pages";
+import { appendPage, nextOffset, replaceInPage, shownTotal } from "@/lib/gestor-incidencias/pages";
 import type { IncidentFilters, IncidentListItem, IncidentPage, IncidentStatus } from "@/types/incident-manager";
 import { toUserMessage } from "@/lib/error-message";
 
@@ -41,10 +41,7 @@ export function useIncidents() {
   }
 
   function replaceIncident(updated: IncidentListItem) {
-    setData((prev) => ({
-      ...prev,
-      items: prev.items.map((incident) => (incident.id === updated.id ? updated : incident)),
-    }));
+    setData((prev) => replaceInPage(prev, updated, filters));
   }
 
   // Pide la página siguiente y la añade a las cargadas. Telemetría: `list_page_extended` con el total
