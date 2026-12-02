@@ -1,8 +1,12 @@
 import { ApiError, apiJson, apiJsonWithRequestId, apiJsonWithTotal, jsonBody } from "@/lib/api-client";
+import { PRICE_ALERTS_READERS_ONLY_MESSAGE, priceAlertsQuery, type PriceAlertFilters } from "@/lib/inventory-price-alerts";
 import { track } from "@/lib/telemetry";
+import { TELEMETRY_ENVIRONMENT, type TelemetryEnvironment } from "@/lib/telemetry/config";
 import {
+  entryPriceVariance,
   inboundOrderProperties,
   outboundOrderEvent,
+  type PriceVariance,
   outboundRejectedProperties,
   priceVarianceProperties,
   thresholdProperties,
@@ -19,6 +23,7 @@ import type {
   OrdersPage,
   OrdersQuery,
   OrdersResponse,
+  PriceAlert,
 } from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
@@ -41,6 +46,16 @@ export interface EntryTelemetryContext {
   location: Location;
   // Id del proveedor en el directorio (la entrada solo guarda su nombre; brecha B8).
   supplierId: number | undefined;
+  // Entradas del ingrediente que el formulario ya cargó para el aviso en vivo. Con ellas, la variación
+  // se calcula al momento y es la misma del aviso; sin ellas, se piden a la API después de guardar.
+  history?: readonly IngredientEntry[];
+}
+
+// Una entrada registrada y su variación de precio: la misma que lleva su evento, o null si no se pudo
+// calcular al guardar (sin histórico suficiente o sin las entradas del ingrediente a mano).
+export interface CreatedEntry {
+  entry: IngredientEntry;
+  priceVariance: PriceVariance | null;
 }
 
 export interface ExitTelemetryContext {
@@ -71,26 +86,29 @@ export function getIngredient(id: number): Promise<Ingredient> {
   });
 }
 
-// POST /inventory/orders/inbound: registra una entrega de proveedor. 201 con la entrada creada.
+// POST /inventory/orders/inbound: registra una entrega de proveedor. 201 con la entrada creada y su
+// variación de precio frente a la media de 90 días del proveedor (para el mensaje de éxito).
 // Telemetría: `inbound_order_created` y, si el coste se desvía del histórico,
-// `ingredient_price_variance_detected` (lo calcula con las entradas del ingrediente, sin esperar).
-export async function createEntry(input: IngredientEntryInput, telemetry?: EntryTelemetryContext): Promise<IngredientEntry> {
+// `ingredient_price_variance_detected`, con el histórico del formulario o, si no lo trae, con las
+// entradas del ingrediente pedidas después (sin esperar).
+export async function createEntry(input: IngredientEntryInput, telemetry?: EntryTelemetryContext): Promise<CreatedEntry> {
   const { data: entry, requestId } = await apiJsonWithRequestId<IngredientEntry>(`${INVENTORY_PATH}/orders/inbound`, {
     fallback: "no se pudo registrar la entrada",
     ...jsonBody("POST", input),
   });
+  const priceVariance = telemetry?.history ? entryPriceVariance(entry, telemetry.history) : null;
   if (telemetry) {
-    const { ingredient, location, supplierId } = telemetry;
+    const { ingredient, location, supplierId, history } = telemetry;
     quietly(() =>
       withRequestId(requestId, () => track("inbound_order_created", inboundOrderProperties(entry, ingredient, location, supplierId)))
     );
     quietly(async () => {
-      const inbound = await listIngredientEntries(ingredient.id);
+      const inbound = history ?? (await listIngredientEntries(ingredient.id));
       const variance = priceVarianceProperties(entry, ingredient, location, supplierId, inbound);
       if (variance) withRequestId(requestId, () => track("ingredient_price_variance_detected", variance));
     });
   }
-  return entry;
+  return { entry, priceVariance };
 }
 
 // POST /inventory/orders/outbound: registra un consumo o una merma. 400 `insufficient_stock` si
@@ -176,4 +194,22 @@ export async function listOrders(query: OrdersQuery = {}): Promise<OrdersPage> {
 // histórico de costes que usa la telemetría, sin descargar el historial entero.
 export async function listIngredientEntries(ingredientId: number): Promise<IngredientEntry[]> {
   return (await listOrders({ ingredientId, type: "inbound" })).orders.inbound;
+}
+
+// GET /inventory/price-alerts: las alertas de precio del periodo, de la más reciente a la más antigua
+// (PR 4, D3–D6). Un 403 (rol sin permiso, D5) llega con su propio mensaje y no cierra la sesión.
+export async function listPriceAlerts(
+  filters: PriceAlertFilters,
+  environment: TelemetryEnvironment = TELEMETRY_ENVIRONMENT
+): Promise<PriceAlert[]> {
+  try {
+    return await apiJson<PriceAlert[]>(`${INVENTORY_PATH}/price-alerts?${priceAlertsQuery(filters, environment)}`, {
+      fallback: "no se pudieron cargar las alertas de precio",
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403 && error.code !== "inactive_user") {
+      throw new ApiError(PRICE_ALERTS_READERS_ONLY_MESSAGE, 403, error.code, [], error.requestId);
+    }
+    throw error;
+  }
 }

@@ -11,7 +11,7 @@ orden es siempre el del usuario autenticado (decisión D3).
 
 import unicodedata
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationInfo, field_validator
@@ -210,6 +210,56 @@ def fold_text(text: str) -> str:
     """
     decomposed = unicodedata.normalize("NFD", text)
     return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
+
+
+class TelemetryEnvironment(StrEnum):
+    """Entorno de los eventos de telemetría (`tags.environment`), como en el envelope."""
+
+    DEVELOPMENT = "development"
+    STAGING = "staging"
+    PRODUCTION = "production"
+
+
+class PriceAlertWindow(IntEnum):
+    """Días hacia atrás que cubre GET /inventory/price-alerts."""
+
+    WEEK = 7
+    MONTH = 30
+    QUARTER = 90
+
+
+class PriceAlertDirection(StrEnum):
+    """Sentido de la variación: `up` son las subidas, las únicas que cuenta el reporte semanal."""
+
+    UP = "up"
+    DOWN = "down"
+    ALL = "all"
+
+
+class PriceAlertRead(BaseModel):
+    """Una alerta de precio: un evento `ingredient_price_variance_detected` con los nombres de su
+    producto y su proveedor. Los datos del evento son los que tenía la entrada al registrarse."""
+
+    order_id: int = Field(description="ID de la entrada (orden de entrada) que disparó la alerta")
+    timestamp: datetime = Field(description="Momento de la entrada, en UTC")
+    location_id: int = Field(description="Local que recibió la entrega (1–14)")
+    country: Country
+    currency: str = Field(description='Moneda de los importes: "COP" o "USD"')
+    product_id: int = Field(description="ID del ingrediente")
+    product_name: str | None = Field(description="Nombre del ingrediente; null si ya no existe")
+    product_sku: str | None = Field(description="SKU del ingrediente; null si ya no existe")
+    unit: str = Field(description="Unidad del coste unitario")
+    supplier_id: int | None = Field(description="ID del proveedor en el directorio; null si no estaba en él")
+    supplier_name: str | None = Field(description="Proveedor tal como se registró en la entrada; null si la entrada ya no existe")
+    unit_cost: float = Field(description="Coste unitario de la entrada")
+    historical_avg_unit_cost: float = Field(description="Media de los 90 días anteriores, mismo producto y proveedor")
+    variance_pct: float = Field(description="Variación frente a esa media, en %: positiva si subió")
+    history_sample_size: int = Field(description="Entradas con las que se calculó la media")
+
+    @field_validator("timestamp")
+    @classmethod
+    def timestamp_in_utc(cls, value: datetime) -> datetime:
+        return as_utc(value)
 
 
 class OrderFilters(BaseModel):

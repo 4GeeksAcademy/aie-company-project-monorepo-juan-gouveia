@@ -4,7 +4,7 @@
 import { ApiError, REQUEST_ID_HEADER } from "@/lib/api-client";
 import { attemptDirectStockEdit, createEntry, createExit } from "@/lib/inventory";
 import { currentRequestId } from "@/lib/telemetry/request-context";
-import type { Ingredient } from "@/types/inventory";
+import type { Ingredient, IngredientEntry } from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
 const tracked: Array<{ eventType: string; properties: Record<string, unknown>; requestId: string | null }> = [];
@@ -75,6 +75,42 @@ it("una entrada con un coste anómalo emite también ingredient_price_variance_d
   expect(tracked.map((event) => event.eventType)).toEqual(["inbound_order_created", "ingredient_price_variance_detected"]);
   expect(tracked[1]).toMatchObject({ properties: { variance_pct: 31.58, history_sample_size: 3 }, requestId: requestIdOf(0) });
   // Solo las entradas de ese ingrediente, no el historial entero (paginación, P3).
+  expect(fetchMock.mock.calls[1][0]).toBe("/api/inventory/orders?type=inbound&ingredient_id=1");
+});
+
+it("con el histórico del formulario, la variación devuelta es la del evento y no se pide nada más", async () => {
+  const base = { ...PROJECTION, quantity: 20, location_id: 3, user_uuid: "u", supplier_name: "Carnes del Valle S.A." };
+  const entry = { id: 9, ...base, created_at: "2026-11-19T10:00:00Z", unit_cost: 50000 };
+  const history = [1, 2, 3].map((id) => ({ id, ...base, created_at: `2026-11-0${id}T10:00:00Z`, unit_cost: 38000 }));
+  fetchMock.mockResolvedValueOnce(json(entry, 201));
+
+  const created = await createEntry(
+    { ingredient_id: 1, quantity: 20, supplier_name: base.supplier_name, unit_cost: 50000, location_id: 3 },
+    { ingredient: BEEF, location: ENVIGADO, supplierId: 2, history: history as IngredientEntry[] }
+  );
+  await settle();
+
+  expect(created.entry.id).toBe(9);
+  expect(created.priceVariance).toEqual({ averageUnitCost: 38000, variancePct: 31.58, sampleSize: 3, exceedsThreshold: true });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(tracked[1]).toMatchObject({
+    eventType: "ingredient_price_variance_detected",
+    properties: { variance_pct: 31.58, historical_avg_unit_cost: 38000, history_sample_size: 3 },
+  });
+});
+
+it("sin el histórico del formulario, la entrada se registra igual y la variación del mensaje queda en null", async () => {
+  const entry = { id: 10, ...PROJECTION, quantity: 20, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", supplier_name: "Carnes del Valle S.A.", unit_cost: 38500 };
+  fetchMock.mockResolvedValueOnce(json(entry, 201)).mockResolvedValueOnce(json({ inbound: [entry], outbound: [] }));
+
+  const created = await createEntry(
+    { ingredient_id: 1, quantity: 20, supplier_name: entry.supplier_name, unit_cost: 38500, location_id: 3 },
+    { ingredient: BEEF, location: ENVIGADO, supplierId: 2 }
+  );
+  await settle();
+
+  expect(created).toMatchObject({ entry: { id: 10 }, priceVariance: null });
+  // El evento sigue calculándose con las entradas pedidas después de guardar.
   expect(fetchMock.mock.calls[1][0]).toBe("/api/inventory/orders?type=inbound&ingredient_id=1");
 });
 

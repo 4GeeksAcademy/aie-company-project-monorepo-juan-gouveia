@@ -7,8 +7,10 @@ import FormField from "@/components/FormField";
 import FormAlert from "@/components/auth/FormAlert";
 import IngredientSelect from "@/components/inventario/IngredientSelect";
 import LocationSelect from "@/components/inventario/LocationSelect";
+import PriceVarianceNotice from "@/components/inventario/PriceVarianceNotice";
 import StockPanel from "@/components/inventario/StockPanel";
 import SupplierSelect from "@/components/inventario/SupplierSelect";
+import { useIngredientEntries } from "@/hooks/useIngredientEntries";
 import { useIngredientStock } from "@/hooks/useIngredientStock";
 import { useIngredientSuppliers } from "@/hooks/useIngredientSuppliers";
 import { useIngredients } from "@/hooks/useIngredients";
@@ -18,6 +20,8 @@ import { formErrorsFromApi } from "@/lib/auth/api-errors";
 import { mergeFieldErrors } from "@/lib/auth/validation";
 import { createEntry } from "@/lib/inventory";
 import { FIELD_LABELS, formatQuantity } from "@/lib/inventory-labels";
+import { priceVarianceAdvice, priceVarianceText } from "@/lib/inventory-price-alerts";
+import { computePriceVariance } from "@/lib/telemetry/inventory-events";
 import {
   conflictsWithLocation,
   findLocation,
@@ -29,6 +33,7 @@ import {
 import {
   EMPTY_ENTRY_FORM,
   ENTRY_FORM_FIELDS,
+  parseQuantity,
   toEntryInput,
   validateEntryForm,
   type EntryFormErrors,
@@ -36,7 +41,8 @@ import {
   type EntryFormValues,
 } from "@/lib/inventory-validation";
 
-type Message = { tone: "error" | "success"; text: string };
+// `warning`: la alerta de precio de la entrada registrada, si la hubo (texto y consejo).
+type Message = { tone: "error" | "success"; text: string; warning?: string[] };
 
 const UNKNOWN_INGREDIENT = "El ingrediente del enlace ya no existe. Elige otro.";
 
@@ -47,7 +53,9 @@ const UNKNOWN_INGREDIENT = "El ingrediente del enlace ya no existe. Elige otro."
 // - valida los obligatorios en el cliente antes de enviar; la API vuelve a validar (422 por campo);
 // - durante el envío, el botón queda deshabilitado y muestra un indicador;
 // - los errores de la API se muestran con su mensaje y, si señalan un campo, junto a él;
-// - tras el éxito, el formulario se limpia (conserva el ingrediente que venía en el enlace).
+// - tras el éxito, el formulario se limpia (conserva el ingrediente que venía en el enlace);
+// - alertas de precio (D2): si el coste se desvía más del 10 % de la media de 90 días del proveedor,
+//   un aviso bajo el coste mientras se escribe (no bloquea) y otra vez en el mensaje de éxito.
 export default function EntryForm({ presetIngredientId }: { presetIngredientId: string }) {
   const initialValues: EntryFormValues = { ...EMPTY_ENTRY_FORM, ingredient_id: presetIngredientId };
   const { ingredients, fetchState, reload } = useIngredients();
@@ -74,6 +82,20 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
   // Moneda del coste unitario: la del local (COP en Colombia, USD en Florida). El ingrediente es del
   // mismo país, porque la lista solo ofrece los del país del local.
   const currency = location?.currency ?? null;
+  // Alertas de precio (D2): entradas del ingrediente para comparar el coste con la media de 90 días del
+  // proveedor mientras se escribe. El mismo histórico se pasa a createEntry para el evento y el mensaje.
+  const { history, historyState, refreshHistory } = useIngredientEntries(selected ? values.ingredient_id : "");
+  const unitCost = parseQuantity(values.unit_cost);
+  const liveVariance =
+    selected && history && unitCost !== null
+      ? computePriceVariance(history.entries, {
+          ingredientId: selected.id,
+          supplierName: values.supplier_name,
+          unitCost,
+          at: history.loadedAt,
+        })
+      : null;
+  const varianceContext = selected && currency ? { supplierName: values.supplier_name, currency, unit: selected.unit } : null;
 
   function localErrors(): EntryFormErrors {
     const errors = validateEntryForm(values);
@@ -127,19 +149,34 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
     try {
       const supplierId = suppliers.status === "success" ? suppliers.idsByName[values.supplier_name.trim()] : undefined;
       // `selected` y `location` existen: la validación local rechaza un ingrediente o un local desconocidos.
-      const entry = await createEntry(
+      const { entry, priceVariance } = await createEntry(
         toEntryInput(values),
-        selected && location ? { ingredient: selected, location, supplierId } : undefined
+        selected && location ? { ingredient: selected, location, supplierId, history: history?.entries } : undefined
       );
       formTelemetry.submitted();
       setValues(initialValues);
       setIngredientNotice(null);
       setAttempted(false);
-      // Si el formulario conserva el ingrediente del enlace, su stock ya cambió con la entrada.
+      // Si el formulario conserva el ingrediente del enlace, su stock y su histórico de precios ya
+      // cambiaron con la entrada.
       refreshStock();
+      refreshHistory();
+      // D2: el aviso se repite en el mensaje de éxito, por si no se leyó mientras se escribía.
+      const warning =
+        priceVariance?.exceedsThreshold && location
+          ? [
+              priceVarianceText(
+                priceVariance,
+                { supplierName: entry.supplier_name, currency: location.currency, unit: entry.ingredient_unit },
+                true
+              ),
+              priceVarianceAdvice(priceVariance, true),
+            ]
+          : undefined;
       show({
         tone: "success",
         text: `Entrada #${entry.id} registrada: ${formatQuantity(entry.quantity, entry.ingredient_unit)} de ${entry.ingredient_name}.`,
+        warning,
       });
     } catch (err) {
       const result = formErrorsFromApi(err, ENTRY_FORM_FIELDS, "No se pudo registrar la entrada.");
@@ -152,7 +189,7 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
 
   return (
     <form onSubmit={handleSubmit} noValidate aria-busy={submitting} className="flex flex-col gap-5">
-      <div ref={messageRef}>
+      <div ref={messageRef} className="flex flex-col gap-2">
         {message && (
           <FormAlert tone={message.tone}>
             {message.text}
@@ -168,6 +205,12 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
                 </Link>
               </>
             )}
+          </FormAlert>
+        )}
+        {message?.warning && (
+          <FormAlert tone="info">
+            <span className="font-semibold">Alerta de precio. </span>
+            {message.warning.join(" ")}
           </FormAlert>
         )}
       </div>
@@ -240,6 +283,8 @@ export default function EntryForm({ presetIngredientId }: { presetIngredientId: 
         disabled={submitting}
         inputProps={{ name: "unit_cost", inputMode: "decimal", autoComplete: "off" }}
       />
+
+      <PriceVarianceNotice variance={liveVariance} context={varianceContext} historyFailed={historyState.status === "error"} />
 
       <p className="text-xs text-gray-600">Los campos con * son obligatorios.</p>
 

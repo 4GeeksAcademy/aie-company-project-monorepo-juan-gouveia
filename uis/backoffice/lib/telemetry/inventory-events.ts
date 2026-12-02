@@ -59,9 +59,71 @@ export function inboundOrderProperties(
   };
 }
 
+// Coste de una entrada (guardada o por guardar) frente a la media de 90 días del mismo producto y proveedor.
+export interface PriceVarianceInput {
+  ingredientId: number;
+  supplierName: string;
+  unitCost: number;
+  // Momento de la entrada: la ventana son los 90 días anteriores.
+  at: number;
+  // La propia entrada, si ya está guardada: no cuenta en su media.
+  entryId?: number;
+}
+
+export interface PriceVariance {
+  averageUnitCost: number;
+  // Con signo: positivo si el coste está por encima de la media.
+  variancePct: number;
+  sampleSize: number;
+  // |variancePct| > umbral: es una alerta de precio.
+  exceedsThreshold: boolean;
+}
+
+// La regla de la variación de precio (plan, §3.2), única para el aviso del formulario, el mensaje de
+// éxito y el evento: null si no hay histórico suficiente. `history` son entradas de GET /inventory/orders
+// (basta con las del ingrediente): se usan las del mismo producto y proveedor de los 90 días anteriores,
+// con coste. El proveedor se compara sin espacios de más, como lo guarda la API.
+export function computePriceVariance(history: readonly IngredientEntry[], input: PriceVarianceInput): PriceVariance | null {
+  const supplier = input.supplierName.trim();
+  if (!supplier || !(input.unitCost > 0)) return null;
+  const windowStart = input.at - PRICE_VARIANCE.windowDays * DAY_MS;
+  const costs = history
+    .filter(
+      (other) =>
+        other.id !== input.entryId &&
+        other.ingredient_id === input.ingredientId &&
+        other.supplier_name === supplier &&
+        other.unit_cost !== null &&
+        Date.parse(other.created_at) >= windowStart &&
+        Date.parse(other.created_at) <= input.at
+    )
+    .map((other) => other.unit_cost as number);
+  if (costs.length < PRICE_VARIANCE.minSamples) return null;
+
+  const average = costs.reduce((sum, cost) => sum + cost, 0) / costs.length;
+  const variancePct = ((input.unitCost - average) / average) * 100;
+  return {
+    averageUnitCost: round(average, 2),
+    variancePct: round(variancePct, 2),
+    sampleSize: costs.length,
+    exceedsThreshold: Math.abs(variancePct) > PRICE_VARIANCE.thresholdPct,
+  };
+}
+
+// La variación de una entrada ya guardada (la misma que lleva su evento).
+export function entryPriceVariance(entry: IngredientEntry, history: readonly IngredientEntry[]): PriceVariance | null {
+  if (entry.unit_cost === null) return null;
+  return computePriceVariance(history, {
+    ingredientId: entry.ingredient_id,
+    supplierName: entry.supplier_name,
+    unitCost: entry.unit_cost,
+    at: Date.parse(entry.created_at),
+    entryId: entry.id,
+  });
+}
+
 // `ingredient_price_variance_detected`, o null si no hay histórico suficiente o la variación no
-// supera el umbral. `history` son las entradas que devuelve GET /inventory/orders: se usan las del
-// mismo producto y proveedor de los 90 días anteriores a esta, con coste, sin contar la propia entrada.
+// supera el umbral.
 export function priceVarianceProperties(
   entry: IngredientEntry,
   ingredient: Ingredient,
@@ -69,33 +131,15 @@ export function priceVarianceProperties(
   supplierId: number | undefined,
   history: readonly IngredientEntry[]
 ) {
-  if (entry.unit_cost === null) return null;
-  const createdAt = Date.parse(entry.created_at);
-  const windowStart = createdAt - PRICE_VARIANCE.windowDays * DAY_MS;
-  const costs = history
-    .filter(
-      (other) =>
-        other.id !== entry.id &&
-        other.ingredient_id === entry.ingredient_id &&
-        other.supplier_name === entry.supplier_name &&
-        other.unit_cost !== null &&
-        Date.parse(other.created_at) >= windowStart &&
-        Date.parse(other.created_at) <= createdAt
-    )
-    .map((other) => other.unit_cost as number);
-  if (costs.length < PRICE_VARIANCE.minSamples) return null;
-
-  const average = costs.reduce((sum, cost) => sum + cost, 0) / costs.length;
-  const variancePct = ((entry.unit_cost - average) / average) * 100;
-  if (Math.abs(variancePct) <= PRICE_VARIANCE.thresholdPct) return null;
-
+  const variance = entryPriceVariance(entry, history);
+  if (!variance?.exceedsThreshold) return null;
   return {
     ...inboundOrderProperties(entry, ingredient, location, supplierId),
-    historical_avg_unit_cost: round(average, 2),
-    variance_pct: round(variancePct, 2),
+    historical_avg_unit_cost: variance.averageUnitCost,
+    variance_pct: variance.variancePct,
     threshold_pct: PRICE_VARIANCE.thresholdPct,
     history_window_days: PRICE_VARIANCE.windowDays,
-    history_sample_size: costs.length,
+    history_sample_size: variance.sampleSize,
   };
 }
 

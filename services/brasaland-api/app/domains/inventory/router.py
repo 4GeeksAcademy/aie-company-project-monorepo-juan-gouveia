@@ -26,8 +26,8 @@ from pydantic import TypeAdapter
 from sqlmodel import Session
 
 from app.core.database import get_db
-from app.domains.auth.dependencies import get_current_user
-from app.domains.inventory import service
+from app.domains.auth.dependencies import get_current_user, require_manager_or_admin
+from app.domains.inventory import price_alerts, service
 from app.domains.inventory.cache import orders_cache, orders_key, products_cache, products_key
 from app.domains.inventory.models import NAME_MAX_LENGTH
 from app.domains.inventory.schemas import (
@@ -41,6 +41,10 @@ from app.domains.inventory.schemas import (
     OrderFilters,
     OrdersRead,
     OrderType,
+    PriceAlertDirection,
+    PriceAlertRead,
+    PriceAlertWindow,
+    TelemetryEnvironment,
 )
 from app.domains.users.models import User
 
@@ -140,6 +144,36 @@ def create_outbound_order(
 ) -> IngredientExitRead:
     """Registra un consumo o una merma (`IngredientExit`), que resta stock."""
     return service.create_exit(session, data, current_user.id)
+
+
+@router.get(
+    "/price-alerts",
+    response_model=list[PriceAlertRead],
+    responses={
+        403: {"description": "Solo administradores y gerentes (`forbidden`)"},
+        **INVALID,
+    },
+)
+def list_price_alerts(
+    environment: Annotated[
+        TelemetryEnvironment, Query(description="Entorno de los eventos: el del backoffice que pregunta")
+    ],
+    days: Annotated[PriceAlertWindow, Query(description="Días hacia atrás: 7, 30 o 90")] = PriceAlertWindow.MONTH,
+    country: Annotated[Country | None, Query(description='Solo un mercado: "CO" o "US"')] = None,
+    direction: Annotated[
+        PriceAlertDirection, Query(description='"up" (subidas, como el reporte semanal), "down" o "all"')
+    ] = PriceAlertDirection.UP,
+    _reader: User = Depends(require_manager_or_admin),
+    session: Session = Depends(get_db),
+) -> list[PriceAlertRead]:
+    """Alertas de precio (`ingredient_price_variance_detected`) de los últimos días, de la más reciente a
+    la más antigua, con el nombre del producto y del proveedor.
+
+    Son los mismos eventos que cuenta el KPI de alertas del reporte semanal. Sin caché.
+    """
+    return price_alerts.list_price_alerts(
+        session, environment=environment, days=days, country=country, direction=direction
+    )
 
 
 @router.get(

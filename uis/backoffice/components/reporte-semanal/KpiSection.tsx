@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   barPercent,
   COUNTRIES,
@@ -20,6 +21,11 @@ export default function KpiSection({ kpi, report }: { kpi: KpiDefinition; report
           {kpi.label}
         </h2>
         <p className="text-sm text-black">{kpi.measures}</p>
+        {kpi.detail && (
+          <Link href={kpi.detail.href} className="text-sm font-semibold text-red-700 underline">
+            {kpi.detail.label}
+          </Link>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
