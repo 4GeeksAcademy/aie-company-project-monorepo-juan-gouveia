@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAsyncData } from "@/hooks/useAsyncData";
-import { trackPageExtended } from "@/hooks/useShowMore";
 import { INCIDENT_PAGE_SIZE, listIncidents, updateIncidentStatus } from "@/lib/gestor-incidencias/api";
+import { track } from "@/lib/telemetry";
+import { pageExtendedProperties } from "@/lib/telemetry/navigation";
 import { appendPage, nextOffset, shownTotal } from "@/lib/gestor-incidencias/pages";
 import type { IncidentFilters, IncidentListItem, IncidentPage, IncidentStatus } from "@/types/incident-manager";
 import { toUserMessage } from "@/lib/error-message";
@@ -51,7 +52,8 @@ export function useIncidents() {
   async function loadMore() {
     if (!page || moreState.status === "loading" || incidents.length >= total) return;
     const requested = filters;
-    trackPageExtended({ listId: "incident_manager", filtersActive: hasFilters }, incidents.length + INCIDENT_PAGE_SIZE, total);
+    const event = pageExtendedProperties("incident_manager", hasFilters, incidents.length + INCIDENT_PAGE_SIZE, total);
+    if (event) track("list_page_extended", event);
     setMore({ filters: requested, status: "loading" });
     try {
       const next = await listIncidents(requested, { offset: nextOffset(incidents, requested) });

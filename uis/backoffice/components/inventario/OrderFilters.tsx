@@ -11,8 +11,8 @@ interface OrderFiltersProps {
   hasFilters: boolean;
 }
 
-// Filtros del historial: tipo de orden e ingrediente (nombre o SKU). Se aplican en el navegador sobre
-// las órdenes ya cargadas: GET /inventory/orders no admite filtros.
+// Filtros del historial: tipo de orden e ingrediente (nombre o SKU). Los aplica la API
+// (GET /inventory/orders?type=&q=); el texto se envía cuando se deja de escribir.
 export default function OrderFilters({ filters, onChange, onClear, hasFilters }: OrderFiltersProps) {
   return (
     <div className="flex flex-wrap items-end gap-3">

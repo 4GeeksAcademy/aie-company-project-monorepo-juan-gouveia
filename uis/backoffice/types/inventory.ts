@@ -50,10 +50,27 @@ export interface IngredientExit extends OrderBase {
   waste_reason: WasteReason | null;
 }
 
-// Respuesta de GET /inventory/orders: cada lista de la más reciente a la más antigua.
+// Respuesta de GET /inventory/orders: cada lista de la más reciente a la más antigua. Con `limit`,
+// cada lista lleva su parte de la página, que la API calcula sobre las dos juntas.
 export interface OrdersResponse {
   inbound: IngredientEntry[];
   outbound: IngredientExit[];
+}
+
+// Parámetros de GET /inventory/orders; los que faltan no se envían (sin `limit`, todas las órdenes).
+export interface OrdersQuery {
+  type?: "inbound" | "outbound";
+  // Nombre o SKU del ingrediente, sin distinguir mayúsculas ni tildes.
+  q?: string;
+  ingredientId?: number;
+  limit?: number;
+  offset?: number;
+}
+
+// Una página del historial y el total que cumple los filtros (X-Total-Count).
+export interface OrdersPage {
+  orders: OrdersResponse;
+  total: number;
 }
 
 // Cuerpo de POST /inventory/orders/inbound. La API no admite `user_uuid` ni `created_at`.

@@ -74,6 +74,8 @@ it("una entrada con un coste anómalo emite también ingredient_price_variance_d
 
   expect(tracked.map((event) => event.eventType)).toEqual(["inbound_order_created", "ingredient_price_variance_detected"]);
   expect(tracked[1]).toMatchObject({ properties: { variance_pct: 31.58, history_sample_size: 3 }, requestId: requestIdOf(0) });
+  // Solo las entradas de ese ingrediente, no el historial entero (paginación, P3).
+  expect(fetchMock.mock.calls[1][0]).toBe("/api/inventory/orders?type=inbound&ingredient_id=1");
 });
 
 it("una merma que cruza el mínimo emite stock_waste_registered con su coste y stock_threshold_triggered", async () => {
@@ -94,9 +96,10 @@ it("una merma que cruza el mínimo emite stock_waste_registered con su coste y s
   expect(tracked[0].properties).toMatchObject({ order_id: 30, reason: "kitchen_error", stock_after: 37, unit_cost: 38250 });
   expect(tracked[1].properties).toMatchObject({ quantity: 37, threshold_quantity: 40, trigger_order_id: 30 });
   expect(tracked.every((event) => event.requestId === requestIdOf(0))).toBe(true);
+  expect(fetchMock.mock.calls[2][0]).toBe("/api/inventory/orders?type=inbound&ingredient_id=1");
 });
 
-it("una merma sin historial de órdenes se emite igualmente, sin unit_cost", async () => {
+it("una merma sin las entradas del ingrediente se emite igualmente, sin unit_cost", async () => {
   const exit = { id: 32, ...PROJECTION, quantity: 1, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "waste", waste_reason: "expired" };
   fetchMock
     .mockResolvedValueOnce(json(exit, 201))

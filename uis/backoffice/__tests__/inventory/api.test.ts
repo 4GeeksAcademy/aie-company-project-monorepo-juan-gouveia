@@ -2,7 +2,15 @@
 // intermediario con su método, su cuerpo y `Authorization: Bearer <token>`, y los errores de la
 // API llegan como ApiError con el mensaje en español. `fetch` está simulado: no hay red.
 import { ApiError } from "@/lib/api-client";
-import { attemptDirectStockEdit, createEntry, createExit, getIngredient, listIngredients, listOrders } from "@/lib/inventory";
+import {
+  attemptDirectStockEdit,
+  createEntry,
+  createExit,
+  getIngredient,
+  listIngredientEntries,
+  listIngredients,
+  listOrders,
+} from "@/lib/inventory";
 
 jest.mock("@/lib/auth/token", () => ({
   getToken: () => "jwt-de-la-sesion",
@@ -64,12 +72,42 @@ describe("lecturas", () => {
     expect(lastRequest().url).toBe("/api/inventory/products/1");
   });
 
-  it("listOrders pide GET /api/inventory/orders", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ inbound: [], outbound: [] }));
+  it("listOrders sin parámetros pide GET /api/inventory/orders (todas) y lee el total", async () => {
+    const response = jsonResponse({ inbound: [], outbound: [] });
+    response.headers.set("X-Total-Count", "0");
+    fetchMock.mockResolvedValue(response);
 
-    await expect(listOrders()).resolves.toEqual({ inbound: [], outbound: [] });
+    await expect(listOrders()).resolves.toEqual({ orders: { inbound: [], outbound: [] }, total: 0 });
     expect(lastRequest().url).toBe("/api/inventory/orders");
     expect(lastRequest().headers.get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+  });
+
+  it("listOrders envía los filtros y la página, sin texto en blanco ni offset 0", async () => {
+    fetchMock.mockImplementation(async () => {
+      const response = jsonResponse({ inbound: [], outbound: [] });
+      response.headers.set("X-Total-Count", "321");
+      return response;
+    });
+
+    await expect(listOrders({ type: "outbound", q: " plátano ", limit: 50, offset: 100 })).resolves.toMatchObject({ total: 321 });
+    const url = new URL(lastRequest().url, "http://backoffice.test");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ type: "outbound", q: "plátano", limit: "50", offset: "100" });
+
+    await listOrders({ q: "   ", limit: 50, offset: 0 });
+    expect(lastRequest().url).toBe("/api/inventory/orders?limit=50");
+  });
+
+  it("listOrders sin X-Total-Count toma lo recibido como el final", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ inbound: [{ id: 1 }], outbound: [{ id: 1 }, { id: 2 }] }));
+
+    await expect(listOrders({ limit: 50, offset: 50 })).resolves.toMatchObject({ total: 53 });
+  });
+
+  it("listIngredientEntries pide solo las entradas del ingrediente, sin página", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ inbound: [{ id: 4 }], outbound: [] }));
+
+    await expect(listIngredientEntries(7)).resolves.toEqual([{ id: 4 }]);
+    expect(lastRequest().url).toBe("/api/inventory/orders?type=inbound&ingredient_id=7");
   });
 });
 

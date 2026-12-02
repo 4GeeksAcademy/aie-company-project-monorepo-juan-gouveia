@@ -1,4 +1,4 @@
-import { filterOrders, mergeOrders, NO_ORDER_FILTERS } from "@/lib/inventory-orders";
+import { appendRows, mergeOrders, NO_ORDER_FILTERS, splitCounts, toOrdersQuery } from "@/lib/inventory-orders";
 import type { IngredientEntry, IngredientExit } from "@/types/inventory";
 
 // Proyección plana del ingrediente que acompaña a cada orden (docs/serialization-audit.md, D4).
@@ -33,37 +33,46 @@ describe("mergeOrders", () => {
   });
 });
 
-describe("filterOrders", () => {
-  const plantain = { ingredient_id: 2, ingredient_name: "Plátano maduro", ingredient_sku: "VOL-CO-PRODUCE-003", ingredient_unit: "kg" as const };
-  const rows = mergeOrders({
-    inbound: [entry(1, "2026-11-14T09:00:00Z"), { ...entry(2, "2026-11-15T09:00:00Z"), ...plantain }],
-    outbound: [exit(1, "2026-11-16T12:00:00Z"), { ...exit(2, "2026-11-17T12:00:00Z"), ...plantain }],
+describe("toOrdersQuery", () => {
+  it("sin filtros no envía nada (la API devuelve todas)", () => {
+    expect(toOrdersQuery(NO_ORDER_FILTERS)).toEqual({});
   });
 
-  it("sin filtros devuelve todas las órdenes con su recuento por tipo", () => {
-    const result = filterOrders(rows, NO_ORDER_FILTERS);
-    expect(result.rows).toEqual(rows);
-    expect([result.entries, result.exits]).toEqual([2, 2]);
+  it("traduce el tipo y envía el texto sin espacios de más", () => {
+    expect(toOrdersQuery({ kind: "entry", ingredient: "  Plátano " })).toEqual({ type: "inbound", q: "Plátano" });
+    expect(toOrdersQuery({ kind: "exit", ingredient: "   " })).toEqual({ type: "outbound" });
+  });
+});
+
+describe("splitCounts", () => {
+  it("sin filtro de tipo, las salidas son el total menos las entradas", () => {
+    expect(splitCounts("", 120, 70)).toEqual({ entries: 70, exits: 50 });
   });
 
-  it("filtra por tipo", () => {
-    const result = filterOrders(rows, { kind: "exit", ingredient: "" });
-    expect(result.rows.map((row) => row.key)).toEqual(["exit-2", "exit-1"]);
-    expect([result.entries, result.exits]).toEqual([0, 2]);
+  it("con filtro de tipo, todo el total es de ese tipo", () => {
+    expect(splitCounts("entry", 12, null)).toEqual({ entries: 12, exits: 0 });
+    expect(splitCounts("exit", 12, null)).toEqual({ entries: 0, exits: 12 });
   });
 
-  it("busca el ingrediente sin distinguir mayúsculas ni tildes, y por SKU", () => {
-    expect(filterOrders(rows, { kind: "", ingredient: "  PLATANO " }).rows.map((row) => row.key)).toEqual(["exit-2", "entry-2"]);
-    expect(filterOrders(rows, { kind: "", ingredient: "brs-beef" }).rows.map((row) => row.key)).toEqual(["exit-1", "entry-1"]);
+  it("sin el total de entradas no hay desglose", () => {
+    expect(splitCounts("", 120, null)).toBeNull();
   });
 
-  it("combina los dos filtros y conserva el orden del historial", () => {
-    const result = filterOrders(rows, { kind: "entry", ingredient: "plátano" });
-    expect(result.rows.map((row) => row.key)).toEqual(["entry-2"]);
-    expect([result.entries, result.exits]).toEqual([1, 0]);
+  it("nunca da salidas negativas si el total de entradas llegó más alto (una entrada nueva entre las dos peticiones)", () => {
+    expect(splitCounts("", 10, 11)).toEqual({ entries: 10, exits: 0 });
+  });
+});
+
+describe("appendRows", () => {
+  it("añade la página siguiente al final", () => {
+    const first = mergeOrders({ inbound: [entry(3, "2026-11-16T10:00:00Z")], outbound: [exit(2, "2026-11-15T10:00:00Z")] });
+    const next = mergeOrders({ inbound: [entry(2, "2026-11-14T10:00:00Z")], outbound: [] });
+    expect(appendRows(first, next).map((row) => row.key)).toEqual(["entry-3", "exit-2", "entry-2"]);
   });
 
-  it("devuelve una lista vacía si nada coincide", () => {
-    expect(filterOrders(rows, { kind: "", ingredient: "salmón" })).toEqual({ rows: [], entries: 0, exits: 0 });
+  it("descarta las repetidas por tipo e id, pero no confunde una entrada con una salida del mismo id", () => {
+    const first = mergeOrders({ inbound: [entry(2, "2026-11-16T10:00:00Z")], outbound: [] });
+    const next = mergeOrders({ inbound: [entry(2, "2026-11-16T10:00:00Z")], outbound: [exit(2, "2026-11-15T10:00:00Z")] });
+    expect(appendRows(first, next).map((row) => row.key)).toEqual(["entry-2", "exit-2"]);
   });
 });

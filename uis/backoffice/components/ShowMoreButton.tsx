@@ -9,8 +9,8 @@ interface ShowMoreButtonProps {
   loading?: boolean;
 }
 
-// Pie de las listas que se pintan por partes (useShowMore) o que piden la página siguiente a la API:
-// cuántas filas se ven y el botón para añadir las siguientes. El recuento se anuncia a los lectores de
+// Pie de las listas que piden la página siguiente a la API (historial de órdenes y gestor de
+// incidencias): cuántas filas se ven y el botón para añadir las siguientes. El recuento se anuncia a los lectores de
 // pantalla al cambiar, y el foco se queda en el botón, así que se puede seguir pulsando sin volver a
 // buscarlo. Durante la carga no se deshabilita (perdería el foco): se marca `aria-disabled` y se
 // ignoran los clics.
