@@ -151,7 +151,7 @@ Las hipótesis y las decisiones son las del briefing.
   2. un cuerpo de `POST /inventory/products`, `/orders/inbound` u `/orders/outbound` que incluya `current_stock` o `stock`: hoy responde **422** (`invalid_request`, error `extra_forbidden` en ese campo).
 
   Ambos casos requieren un usuario autenticado. Sin token, la API responde 401 antes de llegar a la ruta, y ese caso lo cubre la autenticación. Fuera de la interfaz, estos intentos llegan de scripts, Postman o `curl`, y los verá el emisor de la API. **En la fase de captura**, el backoffice ofrece en `/inventario/ingredientes` la acción "Ajustar stock": envía el `PATCH` real con `current_stock`, la API lo rechaza con 405 y la interfaz explica que el stock solo cambia con órdenes. Así se mide justo lo que quiere detectar el briefing: personal que intenta saltarse la trazabilidad desde la herramienta que usa.
-- **`ingredient_price_variance_detected` compara con la media histórica del mismo producto y proveedor.** Se usan las entradas de los últimos 90 días, con un mínimo de 3 entradas para considerar que hay histórico, y un umbral del **10 %**, el ejemplo del briefing, configurable. Si no hay histórico suficiente, no se emite: una primera compra no es una anomalía. En la fase de captura, el backoffice calcula la media con el historial de `GET /api/v1/inventory/orders`.
+- **`ingredient_price_variance_detected` compara con la media histórica del mismo producto y proveedor.** Se usan las entradas de los últimos 90 días, con un mínimo de 3 entradas para considerar que hay histórico, y un umbral del **10 %**, el ejemplo del briefing, configurable. Si no hay histórico suficiente, no se emite: una primera compra no es una anomalía. En la fase de captura, el backoffice calcula la media con el historial de `GET /api/v1/inventory/orders`; desde la paginación, solo con las entradas del ingrediente (`?type=inbound&ingredient_id=X`). **Quién ve la alerta** (alertas de precio a la vista, 2026-12-02): quien registra la entrada, con un aviso no bloqueante bajo el coste mientras escribe y en el mensaje de éxito, con el mismo cálculo (`computePriceVariance`) que el evento; y Compras (gerentes y administradores), en `/inventario/alertas-precio`, que lee estos eventos con `GET /api/v1/inventory/price-alerts` y los agrupa por producto y proveedor.
 
 ## 4. Flujo de gestión de inventario
 
@@ -663,7 +663,7 @@ Ningún componente llama a `track()` por su cuenta: los eventos salen de la capa
 | `event_type` | Clase | Dónde se captura | Cuándo |
 |---|---|---|---|
 | `inbound_order_created` | **Obligatorio** | `lib/inventory.ts` (`createEntry`) | 201 de la entrada |
-| `ingredient_price_variance_detected` | **Obligatorio** | `lib/inventory.ts` (`createEntry`) | El coste se desvía más del 10 % de la media de 90 días (historial de `GET /inventory/orders`) |
+| `ingredient_price_variance_detected` | **Obligatorio** | `lib/inventory.ts` (`createEntry`) | El coste se desvía más del 10 % de la media de 90 días (entradas del ingrediente, `GET /inventory/orders?type=inbound&ingredient_id=X`). La regla es `computePriceVariance`, que también muestra el aviso del formulario |
 | `outbound_order_created` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | 201 de una salida de consumo |
 | `stock_waste_registered` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | 201 de una salida de merma |
 | `stock_threshold_triggered` | **Obligatorio** | `lib/inventory.ts` (`createExit`) | La salida hace cruzar el umbral de stock bajo |

@@ -1910,6 +1910,8 @@ El briefing define la frecuencia de alertas de precio como la señal para que Lu
 - **Aviso al registrar:** quien registra una entrada con un coste anómalo no ve ningún aviso; el backoffice solo emite el evento.
 - **Productos afectados:** Lucía no puede ver qué producto subió; hará falta un detalle por producto desde los eventos.
 
+**Resuelto el 2026-12-02** (alertas de precio a la vista, rama `feature/price-alerts`), sin tocar el pipeline: el formulario de entradas avisa mientras se escribe el coste y al guardar, y `/inventario/alertas-precio` muestra a gerentes y administradores las alertas por producto y proveedor, leídas de los mismos eventos con `GET /api/v1/inventory/price-alerts`. Por defecto cuenta solo las subidas, como el KPI, así que los dos números cuadran. Esa ruta es una lectura más del inventario, aparte de las 6 del briefing del Hito 5, y no cambia el stock.
+
 ### 8. Una ruta nueva del backoffice exige reiniciar `uis` en Docker
 
 `next dev --webpack`, como corre en el contenedor, no detectó las carpetas nuevas de `app/` (la página y las rutas del intermediario respondían 404) hasta `docker compose restart uis`. Los cambios en archivos existentes sí se detectan. Está documentado en el README del backoffice.
