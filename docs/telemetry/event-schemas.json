@@ -1265,8 +1265,7 @@
               },
               "available_quantity": {
                 "type": "number",
-                "minimum": 0,
-                "description": "Stock del producto en el local de la salida cuando se rechazó, en `unit` (desde la 1.1.0; antes, el stock global)."
+                "description": "Stock del producto en el local de la salida cuando se rechazó, en `unit` (desde la 1.1.0; antes, el stock global). Puede ser negativo: órdenes anteriores al stock por local, cuando una salida podía usar el stock de otro local (PR 5, D2)."
               },
               "outbound_type": {
                 "type": "string",
