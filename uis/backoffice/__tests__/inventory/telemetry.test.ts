@@ -21,7 +21,7 @@ jest.mock("@/lib/telemetry", () => ({
 jest.mock("@/lib/auth/token", () => ({ getToken: () => "jwt", clearToken: jest.fn(), readTokenClaims: () => null }));
 jest.mock("@/lib/telemetry/session", () => ({ currentUserRole: () => "manager" }));
 
-const BEEF: Ingredient = { id: 1, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 42 };
+const BEEF: Ingredient = { id: 1, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 42, stock_by_location: [] };
 const ENVIGADO: Location = { id: 3, code: "medellin_envigado", name: "Medellín Envigado", city: "Medellín", country: "CO", currency: "COP" };
 const PROJECTION = { ingredient_id: 1, ingredient_name: "Falda de ternera", ingredient_sku: "BRS-BEEF-001", ingredient_unit: "kg" };
 const fetchMock = jest.fn();

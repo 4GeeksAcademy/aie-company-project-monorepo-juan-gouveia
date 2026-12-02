@@ -1,7 +1,10 @@
 import type { Unit } from "@/types/inventory";
 
-// Niveles de stock del inventario (decisión F4). El briefing y la API no definen un mínimo por
-// ingrediente, así que el backoffice usa estos umbrales propios:
+// Niveles de stock del inventario (decisión F4; PR 5, D3). Desde el PR 5 el mínimo de cada local lo
+// da la API (`min_quantity` de `stock_by_location`): el de la unidad, salvo que el local fije otro.
+// `levelAgainst` compara con ese mínimo. Los umbrales por unidad de aquí son los mismos que usa la API
+// por defecto (`UNIT_MINIMUMS` en services/brasaland-api/app/domains/inventory/thresholds.py) y siguen
+// sirviendo a la leyenda y a la telemetría hasta que esta lea el mínimo del local:
 //
 // - "out"     — Sin stock: current_stock = 0. No se puede registrar ninguna salida.
 // - "low"     — Stock bajo: mayor que 0 pero por debajo del umbral de su unidad.
@@ -21,9 +24,14 @@ export const LOW_STOCK_THRESHOLDS: Record<Unit, number> = {
 
 export type StockLevel = "out" | "low" | "healthy";
 
-export function stockLevel(stock: number, unit: Unit): StockLevel {
+// Nivel frente a un mínimo dado: el del local en las vistas por local (PR 5).
+export function levelAgainst(stock: number, minimum: number): StockLevel {
   if (stock <= 0) return "out";
-  return stock < LOW_STOCK_THRESHOLDS[unit] ? "low" : "healthy";
+  return stock < minimum ? "low" : "healthy";
+}
+
+export function stockLevel(stock: number, unit: Unit): StockLevel {
+  return levelAgainst(stock, LOW_STOCK_THRESHOLDS[unit]);
 }
 
 // Texto de cada nivel: el color nunca es la única señal.

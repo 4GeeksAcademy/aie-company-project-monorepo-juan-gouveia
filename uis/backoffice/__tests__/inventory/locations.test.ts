@@ -30,8 +30,8 @@ const CENTRO: Location = { id: 1, code: "medellin_centro", name: "Medellín Cent
 const HIALEAH: Location = { id: 11, code: "miami_hialeah", name: "Miami Hialeah", city: "Miami", country: "US", currency: "USD" };
 const LOCATIONS = [CENTRO, HIALEAH];
 
-const BEEF: Ingredient = { id: 1, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 52 };
-const PORK: Ingredient = { id: 2, name: "Costilla de cerdo", sku: "BRS-PORK-001", unit: "kg", category: "meat", country: "US", current_stock: 32 };
+const BEEF: Ingredient = { id: 1, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 52, stock_by_location: [] };
+const PORK: Ingredient = { id: 2, name: "Costilla de cerdo", sku: "BRS-PORK-001", unit: "kg", category: "meat", country: "US", current_stock: 32, stock_by_location: [] };
 
 describe("listLocations", () => {
   it("pide el catálogo al intermediario con el token", async () => {

@@ -30,6 +30,8 @@ export interface CurrentUser {
   id: string;
   email: string;
   role: Role;
+  // Local de la cuenta (1–14) o null (PR 5, D4): gerentes y usuarios solo registran órdenes de él.
+  location_id: number | null;
   profile: Profile | null;
 }
 

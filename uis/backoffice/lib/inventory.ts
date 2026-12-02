@@ -20,6 +20,7 @@ import type {
   IngredientEntryInput,
   IngredientExit,
   IngredientExitInput,
+  LocationStock,
   OrdersPage,
   OrdersQuery,
   OrdersResponse,
@@ -71,18 +72,45 @@ function quietly(fn: () => void | Promise<void>): void {
   }
 }
 
-// GET /inventory/products: ingredientes con current_stock; `country` filtra por mercado.
-export function listIngredients(country?: Country): Promise<Ingredient[]> {
-  const query = country ? `?country=${country}` : "";
-  return apiJson(`${INVENTORY_PATH}/products${query}`, {
+// Parámetros de las lecturas de productos: país y local, los que vengan.
+function productsQuery(country?: Country, locationId?: number | null): string {
+  const params = new URLSearchParams();
+  if (country) params.set("country", country);
+  if (locationId) params.set("location_id", String(locationId));
+  const search = params.toString();
+  return search ? `?${search}` : "";
+}
+
+// GET /inventory/products: ingredientes con current_stock (total) y su stock por local; `country`
+// filtra por mercado y `locationId` deja los del país de ese local, con su stock y su mínimo allí.
+export function listIngredients(country?: Country, locationId?: number | null): Promise<Ingredient[]> {
+  return apiJson(`${INVENTORY_PATH}/products${productsQuery(country, locationId)}`, {
     fallback: "no se pudieron cargar los ingredientes",
   });
 }
 
-// GET /inventory/products/{id}: un ingrediente con su stock actual (404 si no existe).
-export function getIngredient(id: number): Promise<Ingredient> {
-  return apiJson(`${INVENTORY_PATH}/products/${id}`, {
+// GET /inventory/products/{id}: un ingrediente con su stock actual (404 si no existe); con
+// `locationId`, su stock y su mínimo en ese local.
+export function getIngredient(id: number, locationId?: number | null): Promise<Ingredient> {
+  return apiJson(`${INVENTORY_PATH}/products/${id}${productsQuery(undefined, locationId)}`, {
     fallback: "no se pudo cargar el stock del ingrediente",
+  });
+}
+
+// PUT /inventory/products/{id}/minimums/{location_id}: fija el mínimo del ingrediente en el local
+// (PR 5, D5). Solo el admin o el gerente de ese local; la API responde 403 a los demás.
+export function setMinimum(ingredientId: number, locationId: number, minQuantity: number): Promise<LocationStock> {
+  return apiJson(`${INVENTORY_PATH}/products/${ingredientId}/minimums/${locationId}`, {
+    fallback: "no se pudo guardar el mínimo",
+    ...jsonBody("PUT", { min_quantity: minQuantity }),
+  });
+}
+
+// DELETE de la misma ruta: quita el mínimo fijado y vuelve a regir el de la unidad.
+export function resetMinimum(ingredientId: number, locationId: number): Promise<LocationStock> {
+  return apiJson(`${INVENTORY_PATH}/products/${ingredientId}/minimums/${locationId}`, {
+    fallback: "no se pudo quitar el mínimo",
+    method: "DELETE",
   });
 }
 

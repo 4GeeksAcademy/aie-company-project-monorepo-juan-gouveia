@@ -15,7 +15,7 @@ import { apiRouteTemplate } from "@/lib/telemetry/routes";
 import type { Ingredient, IngredientEntry, IngredientExit } from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
-const BEEF: Ingredient = { id: 12, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 52 };
+const BEEF: Ingredient = { id: 12, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 52, stock_by_location: [] };
 const PORK_US: Ingredient = { ...BEEF, id: 13, sku: "BRS-PORK-001", country: "US" };
 const ENVIGADO: Location = { id: 3, code: "medellin_envigado", name: "Medellín Envigado", city: "Medellín", country: "CO", currency: "COP" };
 const DORAL: Location = { id: 10, code: "miami_doral", name: "Miami Doral", city: "Miami", country: "US", currency: "USD" };

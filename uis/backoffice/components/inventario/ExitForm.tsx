@@ -13,6 +13,8 @@ import { useIngredientStock } from "@/hooks/useIngredientStock";
 import { useIngredients } from "@/hooks/useIngredients";
 import { useFormTelemetry } from "@/hooks/useFormTelemetry";
 import { useLocations } from "@/hooks/useLocations";
+import { useSession } from "@/hooks/useSession";
+import { accountScope, NO_LOCATION_MESSAGE } from "@/lib/inventory-location";
 import { mergeFieldErrors } from "@/lib/auth/validation";
 import { createExit } from "@/lib/inventory";
 import {
@@ -49,16 +51,24 @@ const UNKNOWN_INGREDIENT = "El ingrediente del enlace ya no existe. Elige otro."
 // Registro de salidas (consumo o merma), con el patrón de EntryForm:
 // - el local va primero y solo deja elegir ingredientes de su país; elegir un local de otro país
 //   descarta el ingrediente y lo avisa;
-// - muestra el stock actual del ingrediente elegido, pedido a la API al elegirlo;
+// - muestra el stock del ingrediente elegido en el local elegido, pedido a la API al elegirlos (PR 5:
+//   una salida solo puede usar el stock de su local);
 // - avisa, sin bloquear, si la cantidad supera ese stock: la API aplica la regla con el stock del
 //   momento (puede haber cambiado) y su 400 `insufficient_stock` se muestra junto a la cantidad;
 // - tras el éxito, limpia la cantidad (conserva ingrediente, motivo y local) y refresca el stock.
 export default function ExitForm({ presetIngredientId }: { presetIngredientId: string }) {
+  // El local de la cuenta (PR 5, D4): un gerente o un usuario solo registra en el suyo, que queda fijo.
+  const scope = accountScope(useSession().user);
+  const fixedLocation = scope.kind === "fixed" ? String(scope.locationId) : "";
   const { ingredients, fetchState, reload } = useIngredients();
   const { locations, fetchState: locationsState, reload: reloadLocations } = useLocations();
   // Telemetría: errores de validación y abandono del formulario (solo nombres de campo).
   const formTelemetry = useFormTelemetry("outbound_order");
-  const [values, setValues] = useState<ExitFormValues>({ ...EMPTY_EXIT_FORM, ingredient_id: presetIngredientId });
+  const [values, setValues] = useState<ExitFormValues>({
+    ...EMPTY_EXIT_FORM,
+    ingredient_id: presetIngredientId,
+    location_id: fixedLocation,
+  });
   // Aviso cuando un cambio de local descarta el ingrediente elegido.
   const [ingredientNotice, setIngredientNotice] = useState<string | null>(null);
   // Los errores locales se muestran tras el primer intento de envío.
@@ -71,9 +81,9 @@ export default function ExitForm({ presetIngredientId }: { presetIngredientId: s
   const selected = ingredients.find((ingredient) => String(ingredient.id) === values.ingredient_id);
   // Un id del enlace que no está en la lista (ingrediente borrado o enlace manipulado).
   const unknownIngredient = fetchState.status === "success" && Boolean(values.ingredient_id) && !selected;
-  // Solo se pide el stock de un ingrediente que existe.
-  const { stock, refresh } = useIngredientStock(selected ? values.ingredient_id : "");
-  const shownStock = stock.status === "success" ? stock.ingredient.current_stock : null;
+  // Solo se pide el stock de un ingrediente que existe, y el de su local: una salida solo usa ese.
+  const { stock, refresh } = useIngredientStock(selected ? values.ingredient_id : "", values.location_id);
+  const shownStock = stock.status === "success" ? stock.location.stock : null;
   const overStock = exceedsStock(values.quantity, shownStock);
   const location = findLocation(locations, values.location_id);
 
@@ -169,15 +179,22 @@ export default function ExitForm({ presetIngredientId }: { presetIngredientId: s
         )}
       </div>
 
+      {/* Sin local asignado, la API rechaza la orden (403, PR 5): se avisa antes de rellenar nada. */}
+      {scope.kind === "none" && <FormAlert tone="error">{NO_LOCATION_MESSAGE}</FormAlert>}
+
       <LocationSelect
         locations={locations}
         fetchState={locationsState}
         onRetry={reloadLocations}
         value={values.location_id}
         onChange={changeLocation}
-        hint={locationHintFor("Local donde se consume o se desecha.", selected, location)}
+        hint={
+          scope.kind === "fixed" && location
+            ? `Tu cuenta registra las salidas de ${location.name}.`
+            : locationHintFor("Local donde se consume o se desecha.", selected, location)
+        }
         error={errors.location_id}
-        disabled={submitting}
+        disabled={submitting || scope.kind === "fixed"}
       />
 
       <IngredientSelect
@@ -195,7 +212,7 @@ export default function ExitForm({ presetIngredientId }: { presetIngredientId: s
       />
 
       <div aria-live="polite" className="rounded-md border border-red-100 bg-red-50/40 p-3">
-        <StockPanel stock={stock} onRetry={refresh} />
+        <StockPanel stock={stock} onRetry={refresh} locationName={location?.name ?? null} />
       </div>
 
       <div className="grid gap-5 md:grid-cols-2">
@@ -214,8 +231,8 @@ export default function ExitForm({ presetIngredientId }: { presetIngredientId: s
           {/* Aviso, no error: no bloquea el envío. Se oculta si la cantidad ya tiene un error. */}
           {overStock && !errors.quantity && shownStock !== null && selected && (
             <p role="status" className="rounded border border-amber-400 bg-amber-50 px-2 py-1 text-xs text-amber-900">
-              La cantidad supera el stock actual ({formatQuantity(shownStock, selected.unit)}). La API rechazará la
-              salida si sigue sin haber stock suficiente.
+              La cantidad supera el stock de este local ({formatQuantity(shownStock, selected.unit)}). La API rechazará
+              la salida si sigue sin haber stock suficiente en el local.
             </p>
           )}
         </div>
@@ -263,7 +280,9 @@ export default function ExitForm({ presetIngredientId }: { presetIngredientId: s
           type="submit"
           size="md"
           // Sin las listas de ingredientes y locales no se pueden elegir ni comprobar.
-          disabled={submitting || fetchState.status !== "success" || locationsState.status !== "success"}
+          disabled={
+            submitting || scope.kind === "none" || fetchState.status !== "success" || locationsState.status !== "success"
+          }
           className="inline-flex items-center gap-2 px-6 py-3 text-base"
         >
           {submitting && (
