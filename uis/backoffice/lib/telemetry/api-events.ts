@@ -3,7 +3,7 @@ import { getToken, readTokenClaims } from "@/lib/auth/token";
 import { track } from "@/lib/telemetry";
 import { withRequestId } from "@/lib/telemetry/request-context";
 import { apiRouteTemplate } from "@/lib/telemetry/routes";
-import { currentUserRole } from "@/lib/telemetry/session";
+import { currentUserLocation, currentUserRole } from "@/lib/telemetry/session";
 
 // Eventos que nacen de una llamada a la API. Los emite apiFetch (lib/api-client.ts) con cada llamada,
 // en un solo sitio para todo el backoffice: ningún componente los instrumenta por su cuenta. Cada
@@ -214,7 +214,8 @@ export function reportApiError(call: ApiCall, error: ApiError, now: number = Dat
     const rejection = directStockEditRejection(call, error);
     if (rejection) {
       track("direct_stock_edit_rejected", {
-        // El local no se conoce: las cuentas no tienen local asignado (brecha B10).
+        // El local de la orden si la petición lo trae; si no, el de la cuenta (PR 5, brecha B10).
+        location_id: orderIdentifiers(call.body).location_id ?? currentUserLocation() ?? undefined,
         product_id: productIdFromPath(call.path),
         method: call.method,
         route: apiRouteTemplate(call.path),

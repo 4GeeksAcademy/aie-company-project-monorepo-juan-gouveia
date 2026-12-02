@@ -35,9 +35,9 @@ export function markLoginSucceeded(requestId: string): void {
 }
 
 // Lo llama SessionProvider cada vez que valida la sesión con /auth/me.
-export function onSessionValidated(role: Role): void {
+export function onSessionValidated(role: Role, locationId: number | null = null): void {
   try {
-    rememberUserRole(role);
+    rememberUserRole(role, locationId);
     const store = sessionStore();
     const requestId = store?.getItem(PENDING_LOGIN_KEY);
     if (!requestId) return;

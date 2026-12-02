@@ -3,8 +3,8 @@ import type { Unit } from "@/types/inventory";
 // Niveles de stock del inventario (decisión F4; PR 5, D3). Desde el PR 5 el mínimo de cada local lo
 // da la API (`min_quantity` de `stock_by_location`): el de la unidad, salvo que el local fije otro.
 // `levelAgainst` compara con ese mínimo. Los umbrales por unidad de aquí son los mismos que usa la API
-// por defecto (`UNIT_MINIMUMS` en services/brasaland-api/app/domains/inventory/thresholds.py) y siguen
-// sirviendo a la leyenda y a la telemetría hasta que esta lea el mínimo del local:
+// por defecto (`UNIT_MINIMUMS` en services/brasaland-api/app/domains/inventory/thresholds.py); aquí solo
+// los usa la leyenda. La telemetría lee el mínimo del local del 201 de la salida (PR 5, D6):
 //
 // - "out"     — Sin stock: current_stock = 0. No se puede registrar ninguna salida.
 // - "low"     — Stock bajo: mayor que 0 pero por debajo del umbral de su unidad.

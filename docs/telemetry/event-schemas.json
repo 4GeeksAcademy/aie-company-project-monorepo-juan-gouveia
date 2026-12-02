@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:brasaland:telemetry:event-schemas:1.3.0",
+  "$id": "urn:brasaland:telemetry:event-schemas:1.4.0",
   "title": "Brasaland — esquemas de eventos de telemetría",
   "description": "Un evento válido cumple exactamente uno de los esquemas de `definitions/events` (por su `event_type`). Cada evento comparte el envelope de `definitions/envelope`, y su `properties` solo admite las claves de su allowlist (`additionalProperties: false`). Las claves `x-*` son anotaciones documentales (clasificación, categoría, emisor, disparo, datos sensibles, entrega y, para la tabla `telemetry_events`, `x-level`, `x-value` y `x-message`): los validadores de draft-07 las ignoran. Documentación: telemetry-plan.md.",
   "definitions": {
@@ -483,7 +483,7 @@
             "const": "outbound_order_created"
           },
           "schemaVersion": {
-            "const": "1.0.0"
+            "const": "1.1.0"
           },
           "source": {
             "const": "browser"
@@ -528,7 +528,7 @@
               "stock_after": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Stock del producto tras la salida, en `unit`."
+                "description": "Stock del producto en el local de la salida después de ella, en `unit` (desde la 1.1.0; en las versiones anteriores, el stock global del producto). Sin él si la respuesta no lo trajo."
               }
             },
             "additionalProperties": false
@@ -541,7 +541,7 @@
             "sessionId": "0f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19",
             "userId": "d445afb4-d2f2-4caa-bbf5-9e0023fcfbb2",
             "event_type": "outbound_order_created",
-            "schemaVersion": "1.0.0",
+            "schemaVersion": "1.1.0",
             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
             "properties": {
               "order_id": 13318,
@@ -585,7 +585,7 @@
             "const": "stock_waste_registered"
           },
           "schemaVersion": {
-            "const": "1.1.0"
+            "const": "1.2.0"
           },
           "source": {
             "const": "browser"
@@ -643,7 +643,7 @@
               "stock_after": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Stock del producto tras la merma, en `unit`."
+                "description": "Stock del producto en el local de la salida después de ella, en `unit` (desde la 1.2.0; en las versiones anteriores, el stock global del producto). Sin él si la respuesta no lo trajo."
               }
             },
             "additionalProperties": false
@@ -656,7 +656,7 @@
             "sessionId": "0f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19",
             "userId": "d445afb4-d2f2-4caa-bbf5-9e0023fcfbb2",
             "event_type": "stock_waste_registered",
-            "schemaVersion": "1.1.0",
+            "schemaVersion": "1.2.0",
             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
             "properties": {
               "order_id": 13319,
@@ -682,7 +682,7 @@
         "x-classification": "obligatorio",
         "x-category": "inventario",
         "x-emitter": "browser",
-        "x-trigger": "Al recibir el 201 de una salida que hace cruzar el mínimo: stock antes ≥ `threshold_quantity` y después < `threshold_quantity`. Mientras no haya mínimos por local (brecha B3), el mínimo es el umbral de stock bajo del backoffice para la unidad del producto (`LOW_STOCK_THRESHOLDS`) y el stock es el global del producto.",
+        "x-trigger": "Al recibir el 201 de una salida que hace cruzar el mínimo de su local: `location_stock_before` ≥ `min_quantity` y `location_stock_after` < `min_quantity`, los tres de la respuesta de la API, calculados en la misma transacción que la regla del 400. Desde la 2.0.0 (PR 5, brecha B3) el stock y el mínimo son los del local de la salida: el configurado para ese local o, si no hay, el de su unidad (40 kg, 25 litros, 100 unidades). La 1.0.0 usaba el stock global del producto y el umbral por unidad del backoffice.",
         "x-pii": "Ninguno. Describe productos y locales, no personas.",
         "x-delivery": {
           "mode": "stream",
@@ -703,7 +703,7 @@
             "const": "stock_threshold_triggered"
           },
           "schemaVersion": {
-            "const": "1.0.0"
+            "const": "2.0.0"
           },
           "source": {
             "const": "browser"
@@ -737,7 +737,7 @@
               "quantity": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Stock resultante tras la salida que cruzó el mínimo, en `unit`."
+                "description": "Stock del producto en el local tras la salida que cruzó el mínimo, en `unit`."
               },
               "unit": {
                 "$ref": "#/definitions/properties/unit"
@@ -748,12 +748,19 @@
               "threshold_quantity": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Mínimo configurado para ese producto y local, en `unit`."
+                "description": "Mínimo del producto en ese local, en `unit`: el configurado para el local o el de su unidad (ver `threshold_source`)."
               },
               "trigger_order_id": {
                 "type": "integer",
                 "minimum": 1,
                 "description": "Id de la salida que provocó el cruce."
+              },
+              "threshold_source": {
+                "enum": [
+                  "unit",
+                  "configured"
+                ],
+                "description": "De dónde sale `threshold_quantity` (desde la 2.0.0): `unit`, el de la unidad del producto; `configured`, el fijado para ese local. Opcional en el esquema para que las 1.0.0 de una pestaña abierta antes del cambio sigan siendo válidas; la 2.0.0 la envía siempre."
               }
             },
             "additionalProperties": false
@@ -766,7 +773,7 @@
             "sessionId": "0f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19",
             "userId": "d445afb4-d2f2-4caa-bbf5-9e0023fcfbb2",
             "event_type": "stock_threshold_triggered",
-            "schemaVersion": "1.0.0",
+            "schemaVersion": "2.0.0",
             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
             "properties": {
               "location_id": 3,
@@ -777,7 +784,8 @@
               "unit": "kg",
               "currency": "COP",
               "threshold_quantity": 5.0,
-              "trigger_order_id": 13320
+              "trigger_order_id": 13320,
+              "threshold_source": "configured"
             },
             "source": "browser",
             "environment": "production"
@@ -831,7 +839,7 @@
                     "$ref": "#/definitions/properties/location_id"
                   }
                 ],
-                "description": "Local, si la petición lo indica (cuerpo de una orden). Una edición sobre `/products/{id}` no lleva local."
+                "description": "Local de la orden si la petición lo trae; si no, el de la cuenta que lo intentó (PR 5, brecha B10). Sin ninguno de los dos (un admin sin local editando `/products/{id}`), no va."
               },
               "country": {
                 "allOf": [
@@ -1190,7 +1198,7 @@
         "x-classification": "oportunidad",
         "x-category": "inventario",
         "x-emitter": "browser",
-        "x-trigger": "Al recibir 400 `insufficient_stock` de `POST /api/v1/inventory/orders/outbound` (no se escribió nada). `available_quantity` es el stock que mostraba el formulario.",
+        "x-trigger": "Al recibir 400 `insufficient_stock` de `POST /api/v1/inventory/orders/outbound` (no se escribió nada). `available_quantity` es el stock del producto en el local de la salida en ese momento, pedido a la API (`GET /inventory/products/{id}?location_id=`; desde la 1.1.0, antes era el stock global).",
         "x-pii": "Ninguno. Describe productos y locales, no personas.",
         "x-delivery": {
           "mode": "batch",
@@ -1210,7 +1218,7 @@
             "const": "outbound_order_rejected"
           },
           "schemaVersion": {
-            "const": "1.0.0"
+            "const": "1.1.0"
           },
           "source": {
             "const": "browser"
@@ -1258,7 +1266,7 @@
               "available_quantity": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Stock disponible en ese momento, en `unit`."
+                "description": "Stock del producto en el local de la salida cuando se rechazó, en `unit` (desde la 1.1.0; antes, el stock global)."
               },
               "outbound_type": {
                 "type": "string",
@@ -1279,7 +1287,7 @@
             "sessionId": "0f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19",
             "userId": "d445afb4-d2f2-4caa-bbf5-9e0023fcfbb2",
             "event_type": "outbound_order_rejected",
-            "schemaVersion": "1.0.0",
+            "schemaVersion": "1.1.0",
             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
             "properties": {
               "location_id": 3,

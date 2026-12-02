@@ -18,7 +18,7 @@ import type {
   Ingredient,
   IngredientEntry,
   IngredientEntryInput,
-  IngredientExit,
+  IngredientExitCreated,
   IngredientExitInput,
   LocationStock,
   OrdersPage,
@@ -140,15 +140,16 @@ export async function createEntry(input: IngredientEntryInput, telemetry?: Entry
 }
 
 // POST /inventory/orders/outbound: registra un consumo o una merma. 400 `insufficient_stock` si
-// dejaría el stock en negativo (la API no escribe nada).
+// dejaría en negativo el stock de su local (la API no escribe nada).
 // Telemetría: `outbound_order_created` (consumo) o `stock_waste_registered` (merma) y, si la salida
-// hace cruzar el mínimo, `stock_threshold_triggered`. El stock resultante se pide a la API y, en una
-// merma, también las entradas del ingrediente para su `unit_cost`, a la vez. Si la API la rechaza por
-// falta de stock, `outbound_order_rejected` con el stock disponible en ese momento.
-export async function createExit(input: IngredientExitInput, telemetry?: ExitTelemetryContext): Promise<IngredientExit> {
-  let result: { data: IngredientExit; requestId: string };
+// hace cruzar el mínimo de su local, `stock_threshold_triggered`. El stock del local de antes y de
+// después y su mínimo vienen en el 201 (PR 5, D6): sin otra llamada ni carreras. En una merma se piden
+// además las entradas del ingrediente para su `unit_cost`. Si la API la rechaza por falta de stock,
+// `outbound_order_rejected` con el stock del local en ese momento.
+export async function createExit(input: IngredientExitInput, telemetry?: ExitTelemetryContext): Promise<IngredientExitCreated> {
+  let result: { data: IngredientExitCreated; requestId: string };
   try {
-    result = await apiJsonWithRequestId<IngredientExit>(`${INVENTORY_PATH}/orders/outbound`, {
+    result = await apiJsonWithRequestId<IngredientExitCreated>(`${INVENTORY_PATH}/orders/outbound`, {
       fallback: "no se pudo registrar la salida",
       ...jsonBody("POST", input),
     });
@@ -156,9 +157,12 @@ export async function createExit(input: IngredientExitInput, telemetry?: ExitTel
     if (telemetry && err instanceof ApiError && err.code === "insufficient_stock") {
       const { ingredient, location } = telemetry;
       quietly(async () => {
-        const available = (await getIngredient(ingredient.id)).current_stock;
+        const local = (await getIngredient(ingredient.id, location.id)).stock_by_location.find(
+          (item) => item.location_id === location.id
+        );
+        if (!local) return;
         withRequestId(err.requestId, () =>
-          track("outbound_order_rejected", outboundRejectedProperties(input, ingredient, location, available))
+          track("outbound_order_rejected", outboundRejectedProperties(input, ingredient, location, local.stock))
         );
       });
     }
@@ -168,18 +172,13 @@ export async function createExit(input: IngredientExitInput, telemetry?: ExitTel
   if (telemetry) {
     const { ingredient, location } = telemetry;
     quietly(async () => {
-      // Sin el stock resultante se emite la salida igualmente, sin `stock_after` ni umbral; sin el
-      // historial, la merma va sin `unit_cost`.
-      const [stock, entries] = await Promise.allSettled([
-        getIngredient(ingredient.id),
-        exit.reason === "waste" ? listIngredientEntries(ingredient.id) : Promise.resolve(null),
-      ]);
-      const stockAfter = stock.status === "fulfilled" ? stock.value.current_stock : undefined;
-      const wasteCost = entries.status === "fulfilled" && entries.value ? wasteUnitCost(exit, entries.value) : undefined;
+      // Sin el historial, la merma va sin `unit_cost`.
+      const entries = exit.reason === "waste" ? await listIngredientEntries(ingredient.id).catch(() => null) : null;
+      const wasteCost = entries ? wasteUnitCost(exit, entries) : undefined;
       withRequestId(requestId, () => {
-        const { eventType, properties } = outboundOrderEvent(exit, ingredient, location, stockAfter, wasteCost);
+        const { eventType, properties } = outboundOrderEvent(exit, ingredient, location, exit.location_stock_after, wasteCost);
         track(eventType, properties);
-        const threshold = stockAfter === undefined ? null : thresholdProperties(exit, ingredient, location, stockAfter);
+        const threshold = thresholdProperties(exit, ingredient, location);
         if (threshold) track("stock_threshold_triggered", threshold);
       });
     });

@@ -29,7 +29,7 @@ TELEMETRY_CATALOG: dict[str, CatalogEntry] = {
         message="Entrada de {quantity} {unit} de {product_id} en {location_id} (proveedor {supplier_id}, {unit_cost} {currency})",
     ),
     "outbound_order_created": CatalogEntry(
-        version="1.0.0",
+        version="1.1.0",
         required=("order_id", "location_id", "country", "product_id", "product_category", "quantity", "unit", "currency"),
         allowed=("order_id", "location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "stock_after"),
         level="info",
@@ -37,7 +37,7 @@ TELEMETRY_CATALOG: dict[str, CatalogEntry] = {
         message="Consumo de {quantity} {unit} de {product_id} en {location_id}; quedan {stock_after} {unit}",
     ),
     "stock_waste_registered": CatalogEntry(
-        version="1.1.0",
+        version="1.2.0",
         required=("order_id", "location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "reason"),
         allowed=("order_id", "location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "reason", "unit_cost", "stock_after"),
         level="info",
@@ -45,9 +45,9 @@ TELEMETRY_CATALOG: dict[str, CatalogEntry] = {
         message="Merma de {quantity} {unit} de {product_id} en {location_id} ({reason})",
     ),
     "stock_threshold_triggered": CatalogEntry(
-        version="1.0.0",
+        version="2.0.0",
         required=("location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "threshold_quantity", "trigger_order_id"),
-        allowed=("location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "threshold_quantity", "trigger_order_id"),
+        allowed=("location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "threshold_quantity", "trigger_order_id", "threshold_source"),
         level="warn",
         value="quantity",
         message="Stock bajo de {product_id}: {quantity} {unit}, por debajo del mínimo de {threshold_quantity} {unit}",
@@ -77,7 +77,7 @@ TELEMETRY_CATALOG: dict[str, CatalogEntry] = {
         message="Orden de {order_type} rechazada: {error_code} ({status_code})",
     ),
     "outbound_order_rejected": CatalogEntry(
-        version="1.0.0",
+        version="1.1.0",
         required=("location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "available_quantity", "outbound_type"),
         allowed=("location_id", "country", "product_id", "product_category", "quantity", "unit", "currency", "available_quantity", "outbound_type"),
         level="warn",

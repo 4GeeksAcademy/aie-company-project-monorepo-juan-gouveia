@@ -19,7 +19,8 @@ jest.mock("@/lib/telemetry", () => ({
   },
 }));
 jest.mock("@/lib/auth/token", () => ({ getToken: () => "jwt", clearToken: jest.fn(), readTokenClaims: () => null }));
-jest.mock("@/lib/telemetry/session", () => ({ currentUserRole: () => "manager" }));
+// Un gerente de Medellín Envigado (local 3).
+jest.mock("@/lib/telemetry/session", () => ({ currentUserRole: () => "manager", currentUserLocation: () => 3 }));
 
 const BEEF: Ingredient = { id: 1, name: "Falda de ternera", sku: "BRS-BEEF-001", unit: "kg", category: "meat", country: "CO", current_stock: 42, stock_by_location: [] };
 const ENVIGADO: Location = { id: 3, code: "medellin_envigado", name: "Medellín Envigado", city: "Medellín", country: "CO", currency: "COP" };
@@ -114,33 +115,49 @@ it("sin el histórico del formulario, la entrada se registra igual y la variaci�
   expect(fetchMock.mock.calls[1][0]).toBe("/api/inventory/orders?type=inbound&ingredient_id=1");
 });
 
-it("una merma que cruza el mínimo emite stock_waste_registered con su coste y stock_threshold_triggered", async () => {
-  const exit = { id: 30, ...PROJECTION, quantity: 5, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "waste", waste_reason: "kitchen_error" };
+// El 201 de la salida trae el stock del local antes y después y su mínimo (PR 5, D6).
+function local(before: number, after: number, minimum = 40, source = "unit") {
+  return { location_stock_before: before, location_stock_after: after, min_quantity: minimum, min_source: source };
+}
+
+it("una merma que cruza el mínimo del local emite stock_waste_registered con su coste y stock_threshold_triggered 2.0.0", async () => {
+  const exit = { id: 30, ...PROJECTION, quantity: 5, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "waste", waste_reason: "kitchen_error", ...local(42, 37) };
   const inbound = [
     { id: 1, ...PROJECTION, quantity: 10, location_id: 3, created_at: "2026-11-10T10:00:00Z", user_uuid: "u", supplier_name: "Carnes del Valle S.A.", unit_cost: 36000 },
     { id: 2, ...PROJECTION, quantity: 30, location_id: 3, created_at: "2026-11-15T10:00:00Z", user_uuid: "u", supplier_name: "Carnes del Valle S.A.", unit_cost: 39000 },
   ];
-  fetchMock
-    .mockResolvedValueOnce(json(exit, 201))
-    .mockResolvedValueOnce(json({ ...BEEF, current_stock: 37 }))
-    .mockResolvedValueOnce(json({ inbound, outbound: [exit] }));
+  fetchMock.mockResolvedValueOnce(json(exit, 201)).mockResolvedValueOnce(json({ inbound, outbound: [exit] }));
 
   await createExit({ ingredient_id: 1, quantity: 5, reason: "waste", waste_reason: "kitchen_error", location_id: 3 }, { ingredient: BEEF, location: ENVIGADO });
   await settle();
 
   expect(tracked.map((event) => event.eventType)).toEqual(["stock_waste_registered", "stock_threshold_triggered"]);
   expect(tracked[0].properties).toMatchObject({ order_id: 30, reason: "kitchen_error", stock_after: 37, unit_cost: 38250 });
-  expect(tracked[1].properties).toMatchObject({ quantity: 37, threshold_quantity: 40, trigger_order_id: 30 });
+  expect(tracked[1].properties).toMatchObject({ quantity: 37, threshold_quantity: 40, threshold_source: "unit", trigger_order_id: 30 });
   expect(tracked.every((event) => event.requestId === requestIdOf(0))).toBe(true);
-  expect(fetchMock.mock.calls[2][0]).toBe("/api/inventory/orders?type=inbound&ingredient_id=1");
+  // Solo dos llamadas: la salida y las entradas para el coste. El stock ya no se pide aparte.
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/api/inventory/orders/outbound",
+    "/api/inventory/orders?type=inbound&ingredient_id=1",
+  ]);
+});
+
+it("el mínimo configurado para el local es el del evento", async () => {
+  const exit = { id: 33, ...PROJECTION, quantity: 6, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "consumption", waste_reason: null, ...local(62, 56, 60, "configured") };
+  fetchMock.mockResolvedValueOnce(json(exit, 201));
+
+  await createExit({ ingredient_id: 1, quantity: 6, reason: "consumption", location_id: 3 }, { ingredient: BEEF, location: ENVIGADO });
+  await settle();
+
+  expect(tracked[1]).toMatchObject({
+    eventType: "stock_threshold_triggered",
+    properties: { location_id: 3, quantity: 56, threshold_quantity: 60, threshold_source: "configured" },
+  });
 });
 
 it("una merma sin las entradas del ingrediente se emite igualmente, sin unit_cost", async () => {
-  const exit = { id: 32, ...PROJECTION, quantity: 1, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "waste", waste_reason: "expired" };
-  fetchMock
-    .mockResolvedValueOnce(json(exit, 201))
-    .mockResolvedValueOnce(json({ ...BEEF, current_stock: 20 }))
-    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  const exit = { id: 32, ...PROJECTION, quantity: 1, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "waste", waste_reason: "expired", ...local(21, 20) };
+  fetchMock.mockResolvedValueOnce(json(exit, 201)).mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
   await createExit({ ingredient_id: 1, quantity: 1, reason: "waste", waste_reason: "expired", location_id: 3 }, { ingredient: BEEF, location: ENVIGADO });
   await settle();
@@ -150,23 +167,24 @@ it("una merma sin las entradas del ingrediente se emite igualmente, sin unit_cos
   expect(tracked[0].properties.unit_cost).toBeUndefined();
 });
 
-it("un consumo emite solo outbound_order_created; sin stock resultante, sin umbral", async () => {
-  const exit = { id: 31, ...PROJECTION, quantity: 2, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "consumption", waste_reason: null };
-  fetchMock.mockResolvedValueOnce(json(exit, 201)).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+it("un consumo que no cruza el mínimo emite solo outbound_order_created, con el stock del local", async () => {
+  const exit = { id: 31, ...PROJECTION, quantity: 2, location_id: 3, created_at: "2026-11-19T10:00:00Z", user_uuid: "u", reason: "consumption", waste_reason: null, ...local(52, 50) };
+  fetchMock.mockResolvedValueOnce(json(exit, 201));
 
   await createExit({ ingredient_id: 1, quantity: 2, reason: "consumption", location_id: 3 }, { ingredient: BEEF, location: ENVIGADO });
   await settle();
 
   expect(tracked).toHaveLength(1);
-  expect(tracked[0]).toMatchObject({ eventType: "outbound_order_created", properties: { order_id: 31 } });
-  // track() omite las opcionales sin valor (las que llegan como undefined).
-  expect(tracked[0].properties.stock_after).toBeUndefined();
+  expect(tracked[0]).toMatchObject({ eventType: "outbound_order_created", properties: { order_id: 31, stock_after: 50 } });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it("una salida sin stock suficiente (400) emite outbound_order_rejected con el stock disponible, y no la orden", async () => {
+it("una salida sin stock suficiente (400) emite outbound_order_rejected con el stock del local, y no la orden", async () => {
+  // El total de la cadena es 80, pero en Envigado solo hay 52: el evento lleva el del local.
+  const atEnvigado = { location_id: 3, stock: 52, min_quantity: 40, min_source: "unit" };
   fetchMock
     .mockResolvedValueOnce(json({ error: { code: "insufficient_stock", message: "Stock insuficiente." } }, 400))
-    .mockResolvedValueOnce(json({ ...BEEF, current_stock: 52 }));
+    .mockResolvedValueOnce(json({ ...BEEF, current_stock: 80, stock_by_location: [atEnvigado] }));
 
   await expect(createExit({ ingredient_id: 1, quantity: 60, reason: "waste", waste_reason: "expired", location_id: 3 }, { ingredient: BEEF, location: ENVIGADO })).rejects.toBeInstanceOf(ApiError);
   await settle();
@@ -177,9 +195,10 @@ it("una salida sin stock suficiente (400) emite outbound_order_rejected con el s
     properties: { location_id: 3, country: "CO", product_id: 1, product_category: "proteína", unit: "kg", currency: "COP", quantity: 60, available_quantity: 52, outbound_type: "waste" },
     requestId: requestIdOf(0),
   });
+  expect(fetchMock.mock.calls[1][0]).toBe("/api/inventory/products/1?location_id=3");
 });
 
-it("Ajustar stock: el 405 de la API emite direct_stock_edit_rejected", async () => {
+it("Ajustar stock: el 405 de la API emite direct_stock_edit_rejected, con el local de la cuenta", async () => {
   fetchMock.mockResolvedValueOnce(json({ error: { code: "http_405", message: "Esta ruta no admite el método PATCH." } }, 405));
 
   await attemptDirectStockEdit(1, 60).catch(() => {});
@@ -188,6 +207,8 @@ it("Ajustar stock: el 405 de la API emite direct_stock_edit_rejected", async () 
     {
       eventType: "direct_stock_edit_rejected",
       properties: {
+        // La edición sobre /products/{id} no trae local: va el de la cuenta (PR 5, brecha B10).
+        location_id: 3,
         product_id: 1,
         method: "PATCH",
         route: "/api/v1/inventory/products/{ingredient_id}",
@@ -208,7 +229,8 @@ it("un POST del inventario con current_stock (422) emite direct_stock_edit_rejec
 
   expect(tracked[0]).toMatchObject({
     eventType: "direct_stock_edit_rejected",
-    properties: { method: "POST", route: "/api/v1/inventory/orders/inbound", rejection_type: "forbidden_field", status_code: 422 },
+    // El local de la orden manda sobre el de la cuenta.
+    properties: { location_id: 1, method: "POST", route: "/api/v1/inventory/orders/inbound", rejection_type: "forbidden_field", status_code: 422 },
   });
 });
 

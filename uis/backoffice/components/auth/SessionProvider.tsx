@@ -49,8 +49,8 @@ export default function SessionProvider({ children }: { children: React.ReactNod
     getCurrentUser()
       .then((current) => {
         if (id !== requestId.current) return;
-        // Telemetría: guarda el rol (no está en el token) y emite `login_succeeded` tras un login.
-        onSessionValidated(current.role);
+        // Telemetría: guarda el rol y el local (no están en el token) y emite `login_succeeded` tras un login.
+        onSessionValidated(current.role, current.location_id);
         setUserState(current);
         setStatus("authenticated");
       })
