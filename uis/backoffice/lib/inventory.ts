@@ -1,8 +1,10 @@
 import { ApiError, apiJson, apiJsonWithRequestId, apiJsonWithTotal, jsonBody } from "@/lib/api-client";
 import { track } from "@/lib/telemetry";
 import {
+  entryPriceVariance,
   inboundOrderProperties,
   outboundOrderEvent,
+  type PriceVariance,
   outboundRejectedProperties,
   priceVarianceProperties,
   thresholdProperties,
@@ -41,6 +43,16 @@ export interface EntryTelemetryContext {
   location: Location;
   // Id del proveedor en el directorio (la entrada solo guarda su nombre; brecha B8).
   supplierId: number | undefined;
+  // Entradas del ingrediente que el formulario ya cargó para el aviso en vivo. Con ellas, la variación
+  // se calcula al momento y es la misma del aviso; sin ellas, se piden a la API después de guardar.
+  history?: readonly IngredientEntry[];
+}
+
+// Una entrada registrada y su variación de precio: la misma que lleva su evento, o null si no se pudo
+// calcular al guardar (sin histórico suficiente o sin las entradas del ingrediente a mano).
+export interface CreatedEntry {
+  entry: IngredientEntry;
+  priceVariance: PriceVariance | null;
 }
 
 export interface ExitTelemetryContext {
@@ -71,26 +83,29 @@ export function getIngredient(id: number): Promise<Ingredient> {
   });
 }
 
-// POST /inventory/orders/inbound: registra una entrega de proveedor. 201 con la entrada creada.
+// POST /inventory/orders/inbound: registra una entrega de proveedor. 201 con la entrada creada y su
+// variación de precio frente a la media de 90 días del proveedor (para el mensaje de éxito).
 // Telemetría: `inbound_order_created` y, si el coste se desvía del histórico,
-// `ingredient_price_variance_detected` (lo calcula con las entradas del ingrediente, sin esperar).
-export async function createEntry(input: IngredientEntryInput, telemetry?: EntryTelemetryContext): Promise<IngredientEntry> {
+// `ingredient_price_variance_detected`, con el histórico del formulario o, si no lo trae, con las
+// entradas del ingrediente pedidas después (sin esperar).
+export async function createEntry(input: IngredientEntryInput, telemetry?: EntryTelemetryContext): Promise<CreatedEntry> {
   const { data: entry, requestId } = await apiJsonWithRequestId<IngredientEntry>(`${INVENTORY_PATH}/orders/inbound`, {
     fallback: "no se pudo registrar la entrada",
     ...jsonBody("POST", input),
   });
+  const priceVariance = telemetry?.history ? entryPriceVariance(entry, telemetry.history) : null;
   if (telemetry) {
-    const { ingredient, location, supplierId } = telemetry;
+    const { ingredient, location, supplierId, history } = telemetry;
     quietly(() =>
       withRequestId(requestId, () => track("inbound_order_created", inboundOrderProperties(entry, ingredient, location, supplierId)))
     );
     quietly(async () => {
-      const inbound = await listIngredientEntries(ingredient.id);
+      const inbound = history ?? (await listIngredientEntries(ingredient.id));
       const variance = priceVarianceProperties(entry, ingredient, location, supplierId, inbound);
       if (variance) withRequestId(requestId, () => track("ingredient_price_variance_detected", variance));
     });
   }
-  return entry;
+  return { entry, priceVariance };
 }
 
 // POST /inventory/orders/outbound: registra un consumo o una merma. 400 `insufficient_stock` si

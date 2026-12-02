@@ -2,6 +2,8 @@
 // vocabulario del briefing, variación de precio con el histórico y cruce del umbral mínimo.
 import {
   PRODUCT_CATEGORY,
+  computePriceVariance,
+  entryPriceVariance,
   inboundOrderProperties,
   outboundOrderEvent,
   priceVarianceProperties,
@@ -202,5 +204,52 @@ describe("apiRouteTemplate", () => {
     ["/reporting/pipeline-runs/latest", "/reporting/pipeline-runs/latest"],
   ])("%s → %s", (path, template) => {
     expect(apiRouteTemplate(path)).toBe(template);
+  });
+});
+
+describe("computePriceVariance (aviso del formulario, mensaje y evento)", () => {
+  const history = [entry(1, 38000, "2026-10-01T10:00:00Z"), entry(2, 38200, "2026-10-20T10:00:00Z"), entry(3, 38400, "2026-11-10T10:00:00Z")];
+  const at = Date.parse("2026-11-19T10:00:00Z");
+  const input = { ingredientId: 12, supplierName: "Carnes del Valle S.A.", at };
+
+  it("antes de guardar, compara el coste tecleado con la media y dice si es alerta", () => {
+    expect(computePriceVariance(history, { ...input, unitCost: 44000 })).toEqual({
+      averageUnitCost: 38200,
+      variancePct: 15.18,
+      sampleSize: 3,
+      exceedsThreshold: true,
+    });
+  });
+
+  it("dentro del 10 % da la variación, pero no es alerta", () => {
+    expect(computePriceVariance(history, { ...input, unitCost: 42000 })).toMatchObject({ variancePct: 9.95, exceedsThreshold: false });
+  });
+
+  it("el proveedor se compara sin espacios de más, como lo guarda la API", () => {
+    expect(computePriceVariance(history, { ...input, supplierName: "  Carnes del Valle S.A. ", unitCost: 44000 })?.sampleSize).toBe(3);
+  });
+
+  it.each([
+    ["sin proveedor", { supplierName: "  ", unitCost: 44000 }],
+    ["coste 0", { unitCost: 0 }],
+    ["coste negativo", { unitCost: -5 }],
+    ["coste no numérico", { unitCost: Number.NaN }],
+  ])("%s: no hay nada que comparar", (_, changes) => {
+    expect(computePriceVariance(history, { ...input, ...changes })).toBeNull();
+  });
+
+  it("es el mismo número que lleva el evento de la entrada ya guardada", () => {
+    const saved = entry(4, 44000);
+    const live = computePriceVariance(history, { ...input, unitCost: 44000 });
+    expect(entryPriceVariance(saved, [saved, ...history])).toEqual(live);
+    expect(priceVarianceProperties(saved, BEEF, ENVIGADO, 2, [saved, ...history])).toMatchObject({
+      variance_pct: live?.variancePct,
+      historical_avg_unit_cost: live?.averageUnitCost,
+      history_sample_size: live?.sampleSize,
+    });
+  });
+
+  it("una entrada sin coste no tiene variación", () => {
+    expect(entryPriceVariance(entry(4, null), history)).toBeNull();
   });
 });
