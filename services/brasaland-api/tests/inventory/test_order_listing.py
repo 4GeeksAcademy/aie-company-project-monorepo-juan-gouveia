@@ -10,7 +10,7 @@ import pytest
 
 from app.domains.inventory import models
 from app.domains.inventory.models import IngredientEntry, IngredientExit
-from app.domains.inventory.schemas import OrderFilters
+from app.domains.inventory.schemas import OrderFilters, fold_text
 from app.domains.inventory.service import count_orders, list_orders
 
 START = datetime(2026, 11, 14, 8, tzinfo=UTC)
@@ -162,3 +162,35 @@ def test_each_order_keeps_only_the_fields_of_its_type(history, session):
     assert "supplier_name" not in orders.outbound[0].model_dump()
     assert orders.inbound[0].unit_cost == 38500.0
     assert list_orders(session, OrderFilters(type="outbound")).outbound[1].waste_reason == "expired"
+
+
+# --- Búsqueda sin tildes (el historial del backoffice buscaba así en el navegador) -------------
+
+
+@pytest.fixture
+def accented(clock, add_ingredient, add_entry):
+    """Plátano maduro (1) y Ñame (2), una entrada de cada uno."""
+    add_ingredient(name="Plátano maduro", sku="BRS-PROD-001", unit="kg", category="produce")
+    add_ingredient(name="Ñame", sku="BRS-PROD-002", unit="kg", category="produce")
+    add_entry(ingredient_id=1, quantity=10.0)
+    add_entry(ingredient_id=2, quantity=10.0)
+
+
+@pytest.mark.parametrize(
+    ("q", "expected"),
+    [("platano", [1]), ("PLATANO MAD", [1]), ("plátano", [1]), ("name", [2]), ("ñame", [2]), ("maduro", [1])],
+)
+def test_q_ignores_accents_on_both_sides(accented, session, q, expected):
+    filters = OrderFilters(q=q)
+
+    assert ids(list_orders(session, filters))[0] == expected
+    assert count_orders(session, filters) == len(expected)
+
+
+@pytest.mark.parametrize(("text", "folded"), [("Plátano", "platano"), ("ÑAME", "name"), ("Pingüino", "pinguino"), ("BRS-01", "brs-01")])
+def test_fold_text_removes_accents_and_case(text, folded):
+    assert fold_text(text) == folded
+
+
+def test_accents_share_the_cache_key():
+    assert OrderFilters(q="Plátano").cache_key() == OrderFilters(q="platano").cache_key()

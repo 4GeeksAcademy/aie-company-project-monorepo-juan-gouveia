@@ -205,3 +205,15 @@ def test_una_escritura_limpia_todas_las_paginas_y_actualiza_el_total(api, header
     after = [api.get(ORDERS, params=params, headers=headers) for params in pages]
     assert [r.headers["X-Cache"] for r in after] == ["MISS", "MISS", "MISS"]
     assert [r.headers["X-Total-Count"] for r in after] == ["2", "1", "2"]
+
+
+def test_la_busqueda_comparte_entrada_con_y_sin_tildes(api, headers):
+    platano = ingredient_data(name="Plátano maduro", sku="BRS-PROD-001", unit="kg", category="produce")
+    assert api.post(PRODUCTS, json=platano, headers=headers).status_code == 201
+    api.post(f"{BASE}/orders/inbound", json=entry_data(quantity=5.0), headers=headers)
+
+    first = api.get(ORDERS, params={"q": "plátano"}, headers=headers)
+    second = api.get(ORDERS, params={"q": "PLATANO"}, headers=headers)
+
+    assert (first.headers["X-Cache"], second.headers["X-Cache"]) == ("MISS", "HIT")
+    assert first.headers["X-Total-Count"] == second.headers["X-Total-Count"] == "1"

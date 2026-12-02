@@ -151,7 +151,7 @@ def list_orders(
     type: Annotated[OrderType | None, Query(description='Solo "inbound" (entradas) o "outbound" (salidas)')] = None,
     q: Annotated[
         str | None,
-        Query(max_length=NAME_MAX_LENGTH, description="Texto en el nombre o el SKU del ingrediente, sin distinguir mayúsculas"),
+        Query(max_length=NAME_MAX_LENGTH, description="Texto en el nombre o el SKU del ingrediente, sin distinguir mayúsculas ni tildes"),
     ] = None,
     ingredient_id: Annotated[int | None, Query(ge=1, description="Solo las órdenes de este ingrediente")] = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE, description="Máximo de órdenes; sin él, todas")] = None,

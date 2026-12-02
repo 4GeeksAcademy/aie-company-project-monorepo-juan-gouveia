@@ -35,6 +35,7 @@ from app.domains.inventory.schemas import (
     OrderFilters,
     OrdersRead,
     OrderType,
+    fold_text,
 )
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
@@ -329,15 +330,39 @@ def _order_columns(model: type[IngredientEntry] | type[IngredientExit]) -> list:
     ]
 
 
+# Letras con tilde que la búsqueda iguala a su letra base, sin extensiones (`unaccent`) ni
+# migraciones, para que funcione igual en Supabase y en el SQLite de las pruebas. Van también las
+# mayúsculas: el `lower()` de SQLite solo cambia las letras ASCII ("Ñ" seguiría siendo "Ñ").
+_LOWER_ACCENT_FOLDS = {
+    "á": "a", "à": "a", "â": "a", "ä": "a",
+    "é": "e", "è": "e", "ê": "e", "ë": "e",
+    "í": "i", "ì": "i", "î": "i", "ï": "i",
+    "ó": "o", "ò": "o", "ô": "o", "ö": "o",
+    "ú": "u", "ù": "u", "û": "u", "ü": "u",
+    "ñ": "n", "ç": "c",
+}  # fmt: skip
+ACCENT_FOLDS = {**_LOWER_ACCENT_FOLDS, **{accented.upper(): plain for accented, plain in _LOWER_ACCENT_FOLDS.items()}}
+
+
+def _folded(column):
+    """La columna en minúsculas y sin tildes, como `fold_text` deja el texto buscado."""
+    expression = func.lower(column)
+    for accented, plain in ACCENT_FOLDS.items():
+        expression = func.replace(expression, accented, plain)
+    return expression
+
+
 def _filtered(query, model: type[IngredientEntry] | type[IngredientExit], filters: OrderFilters):
     if filters.ingredient_id is not None:
         query = query.where(col(model.ingredient_id) == filters.ingredient_id)
     if filters.q:
+        # Sin distinguir mayúsculas ni tildes: "platano" encuentra "Plátano maduro".
         # `autoescape`: un % o un _ en el texto se buscan tal cual, no como comodines.
+        text = fold_text(filters.q)
         query = query.where(
             or_(
-                col(Ingredient.name).icontains(filters.q, autoescape=True),
-                col(Ingredient.sku).icontains(filters.q, autoescape=True),
+                _folded(col(Ingredient.name)).contains(text, autoescape=True),
+                _folded(col(Ingredient.sku)).contains(text, autoescape=True),
             )
         )
     return query

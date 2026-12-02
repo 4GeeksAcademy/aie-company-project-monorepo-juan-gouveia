@@ -9,6 +9,7 @@ llegan, la API responde 422. Así un ingrediente nace siempre con stock 0, y el 
 orden es siempre el del usuario autenticado (decisión D3).
 """
 
+import unicodedata
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated
@@ -202,17 +203,26 @@ class OrdersRead(BaseModel):
     outbound: list[IngredientExitRead]
 
 
+def fold_text(text: str) -> str:
+    """Texto de búsqueda sin tildes ni mayúsculas: "Plátano" → "platano", "Ñame" → "name".
+
+    El historial del backoffice buscaba así en el navegador; la API conserva ese comportamiento.
+    """
+    decomposed = unicodedata.normalize("NFD", text)
+    return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
+
+
 class OrderFilters(BaseModel):
     """Filtros de GET /inventory/orders; sin ninguno, todas las órdenes."""
 
     model_config = ConfigDict(frozen=True)
 
     type: OrderType | None = None
-    # Texto buscado en el nombre o el SKU del ingrediente, sin distinguir mayúsculas.
+    # Texto buscado en el nombre o el SKU del ingrediente, sin distinguir mayúsculas ni tildes.
     q: str | None = None
     ingredient_id: int | None = None
 
     def cache_key(self) -> str:
-        """Una clave distinta por combinación; `q` sin mayúsculas, porque la búsqueda no las distingue."""
-        q = self.q.lower() if self.q else ""
+        """Una clave distinta por combinación; `q` sin mayúsculas ni tildes, porque la búsqueda no las distingue."""
+        q = fold_text(self.q) if self.q else ""
         return f"type={self.type or ''}&ingredient_id={self.ingredient_id or ''}&q={q}"

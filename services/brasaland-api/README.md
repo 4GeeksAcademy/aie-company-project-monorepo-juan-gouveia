@@ -327,7 +327,7 @@ All of them require a token. The router has the `/inventory` prefix and is mount
 | Parameter | Effect |
 |---|---|
 | `type` | `inbound` (entries only) or `outbound` (exits only) |
-| `q` | Text in the ingredient name or SKU, case-insensitive; `%` and `_` are matched literally. Blank is ignored. Up to 120 characters |
+| `q` | Text in the ingredient name or SKU, case- and accent-insensitive (`platano` finds "Plátano maduro", as the backoffice history did in the browser); `%` and `_` are matched literally. Blank is ignored. Up to 120 characters |
 | `ingredient_id` | Only the orders of that ingredient (an unknown ID returns empty lists, not 404). Telemetry uses `?ingredient_id=X&type=inbound` |
 | `limit` | 1–200. Without it, every order that matches the filters, as the Milestone 5 briefing asks |
 | `offset` | ≥ 0, default 0 |
@@ -364,7 +364,9 @@ The API only uses `sqlmodel` (`select`, `func`, `col`, `union_all`…), with no 
 | `GET /products` (one entry per country filter) | 60 s | It is the most frequent read and each one is a round trip to Supabase (~100 ms) |
 | `GET /orders` (one entry per combination of filters and page, with its total) | 5 min | With ~21,000 orders the full list takes ~1.3 s; it is for reference and decides nothing |
 
-- **Bounded size:** `q` is free text, so the order cache keeps at most 256 entries (`TTLCache(max_entries=...)`); when full, it drops expired entries first and then the oldest. `q` is stored lowercased and trimmed, so `Ternera` and ` TERNERA ` share an entry.
+- **Bounded size:** `q` is free text, so the order cache keeps at most 256 entries (`TTLCache(max_entries=...)`); when full, it drops expired entries first and then the oldest. `q` is stored trimmed, lowercased and without accents, so `Plátano`, `platano` and ` PLATANO ` share an entry.
+
+**Accents without extensions:** the search strips accents from `q` in Python (`fold_text` in `schemas.py`) and compares it with the name and SKU passed through `lower()` and nested `replace()` calls in SQL (`ACCENT_FOLDS` in `service.py`: á, é, í, ó, ú, ü, ñ, ç and their variants, lowercase and uppercase). It needs no `unaccent` extension or migration, and behaves the same in Supabase and in the SQLite used by the tests.
 
 - **Invalidation:** every committed write (`POST /products`, `/orders/inbound` and `/orders/outbound`) clears both, every page included, right after the `commit`. A rejected exit does not touch it. A read that started before a write does not store its result.
 - **What it does not see:** writes from other processes (scripts, the Supabase dashboard) or other workers. Those only show up when the TTL expires. With a single uvicorn process, as now, there are no other cases.
