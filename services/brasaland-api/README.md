@@ -148,7 +148,8 @@ app/
     ├── inventory/
     │   ├── models.py       # ORM models (SQLModel): Ingredient, IngredientEntry, IngredientExit
     │   ├── schemas.py      # Pydantic request and response schemas, separate from the models
-    │   ├── service.py      # Stock calculated in SQL, negative stock rejection and lists without N+1
+    │   ├── service.py      # Stock calculated in SQL (total and per location), negative stock rejection per location and lists without N+1
+    │   ├── thresholds.py   # Minimums per location: the unit's, or the one configured in stock_thresholds (migration 008)
     │   ├── price_alerts.py # Price alerts: ingredient_price_variance_detected events with product and supplier names
     │   ├── router.py       # /inventory endpoints
     │   ├── cache.py        # Cache for GET /products (60 s) and GET /orders (5 min); writes clear it
@@ -302,7 +303,8 @@ Entity and field names are exactly the briefing's. The ORM models (`models.py`) 
 | `IngredientEntry` (`ingredient_entries`) | `id`, `ingredient_id` (FK), `quantity`, `supplier_name`, `unit_cost`, `location_id`, `created_at`, `user_uuid` | `quantity` > 0; `unit_cost` > 0, required, in the currency of the ingredient's country (COP or USD); `location_id` from 1 to 14 (not an FK) |
 | `IngredientExit` (`ingredient_exits`) | `id`, `ingredient_id` (FK), `quantity`, `reason`, `waste_reason`, `location_id`, `created_at`, `user_uuid` | `reason`: `consumption` or `waste`; `waste_reason` (`expired`, `kitchen_error` or `theft_suspected`) is required for waste and rejected for consumption (422 on the field) |
 
-- **`current_stock`** = sum of the ingredient's entries − sum of its exits, calculated by the database on every read. The scope is global per ingredient: `location_id` is stored but does not partition stock.
+- **`current_stock`** = sum of the ingredient's entries − sum of its exits **across all locations**, calculated by the database on every read: the briefing's rule 1, unchanged.
+- **Stock per location** (PR 5, gap B3 of the telemetry plan): `stock_by_location` splits that total by `location_id`, each location with its minimum. Everything operational is per location: an exit can only use the stock of its own location (see [Stock and minimums per location](#stock-and-minimums-per-location)). This reverses decision D7 of Milestone 5 in rule 2.
 - **`user_uuid`** is the TinyDB `id` of the authenticated user; the API sets it from the token. Sending it in the body returns 422. It is not an FK: users are not replicated in Supabase.
 - **`created_at`** is set by the API, in UTC.
 - **`unit_cost` and `waste_reason`** (telemetry capture, gaps B5 and B6 of the [plan](../../docs/telemetry/telemetry-plan.md)): responses return them as `null` for older orders. On an existing database, `create_all` does not add these columns: run [`migrations/001_inventory_unit_cost_waste_reason.sql`](./migrations/001_inventory_unit_cost_waste_reason.sql) once in the Supabase SQL Editor **before** starting the API with this code.
@@ -314,11 +316,11 @@ All of them require a token. The router has the `/inventory` prefix and is mount
 
 | Method and route | Use | Responses |
 |---|---|---|
-| `GET /api/v1/inventory/products` | Ingredients with `current_stock`; `?country=CO` or `US` filters by market | 200, 422 |
+| `GET /api/v1/inventory/products` | Ingredients with `current_stock` (total) and `stock_by_location`; `?country=CO` or `US` filters by market; `?location_id=1`–`14` keeps the ingredients of that location's country, with its stock and minimum | 200, 422, 503 |
 | `POST /api/v1/inventory/products` | Creates an ingredient; it starts with zero stock | 201, 409 `duplicate_sku`, 422 |
-| `GET /api/v1/inventory/products/{id}` | One ingredient with its current stock | 200, 404 `ingredient_not_found` |
+| `GET /api/v1/inventory/products/{id}` | One ingredient with its current stock (total and per location); `?location_id` for one location | 200, 404 `ingredient_not_found`, 422, 503 |
 | `POST /api/v1/inventory/orders/inbound` | Records a supplier delivery (`IngredientEntry`) | 201, 404, 422, 503 |
-| `POST /api/v1/inventory/orders/outbound` | Records consumption or waste (`IngredientExit`) | 201, **400 `insufficient_stock`**, 404, 422, 503 |
+| `POST /api/v1/inventory/orders/outbound` | Records consumption or waste (`IngredientExit`) from the stock of its location; the 201 adds that location's stock before and after and its minimum | 201, **400 `insufficient_stock`**, 404, 422, 503 |
 | `GET /api/v1/inventory/orders` | `{"inbound": [...], "outbound": [...]}` newest first. Each order carries a flat projection of its ingredient (`ingredient_id`, `ingredient_name`, `ingredient_sku`, `ingredient_unit`) and `user_uuid`, with no nested object; the two `POST` routes return the same shape. Optional filters and pagination (see [Order history filters and pages](#order-history-filters-and-pages)); without them, every order | 200, 422 |
 | `GET /api/v1/inventory/price-alerts` | Price alerts of the last 7, 30 or 90 days, with product and supplier names; **`admin` and `manager` only** (see [Price alerts](#price-alerts-get-apiv1inventoryprice-alerts)) | 200, 403, 422 |
 
@@ -354,17 +356,28 @@ For Purchasing (Lucía): which products had an anomalous cost, and from which su
 {"error": {"code": "location_country_mismatch", "message": "Miami Hialeah es un local de US y «Falda de ternera» es un ingrediente de CO. Elige un ingrediente de US u otro local.", "details": [{"field": "location_id", "message": "Miami Hialeah solo registra ingredientes de US."}]}}
 ```
 
-An exit that would leave stock negative is rejected **before anything is written**. The message is in Spanish, like the rest of the API:
+An exit that would leave **the stock of its location** negative is rejected **before anything is written**, even if other locations have stock. The message is in Spanish, like the rest of the API, and names the location:
 
 ```json
-{"error": {"code": "insufficient_stock", "message": "Stock insuficiente para el ingrediente 'Falda de ternera'. Disponible: 52, solicitado: 60."}}
+{"error": {"code": "insufficient_stock", "message": "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Laureles. Disponible: 0, solicitado: 3."}}
 ```
 
-The exit locks the ingredient row (`SELECT ... FOR UPDATE`) while it calculates stock, so two simultaneous exits cannot spend the same stock. There are no routes to edit or delete ingredients or orders: a `PUT`, `PATCH` or `DELETE` on them answers 405, which is the rejection measured by the `direct_stock_edit_rejected` metric (the backoffice triggers it with the "Ajustar stock" action).
+The exit locks the ingredient row (`SELECT ... FOR UPDATE`) while it calculates stock, so two simultaneous exits cannot spend the same stock.
+
+### Stock and minimums per location
+
+PR 5 (gap B3 of the telemetry plan). The briefing's stock-out KPI counts the times the stock of an ingredient **at a location** fell below **its configured minimum**.
+
+- **`stock_by_location`** in `GET /products` and `GET /products/{id}`: one `LocationStock` per location with orders of that ingredient, ordered by `location_id`: `location_id`, `stock`, `min_quantity` and `min_source`. With `?location_id`, only that location, with stock 0 if it has no orders.
+- **Minimum:** the one of the unit (40 kg, 25 litros, 100 unidades; `UNIT_MINIMUMS` in `app/domains/inventory/thresholds.py`), `min_source: "unit"`, unless the location configured another one in `stock_thresholds`, `min_source: "configured"`. The table only holds those exceptions, so a new ingredient has a minimum from day one.
+- **Exit response:** `POST /orders/outbound` returns `IngredientExitCreated`: the exit plus `location_stock_before`, `location_stock_after`, `min_quantity` and `min_source`, read with the ingredient row locked. The backoffice knows whether the exit crossed the minimum without another request. The history (`GET /orders`) keeps the briefing's shape.
+- **Negative stock from before:** while the rule compared with the total, an exit could use another location's stock. Those orders stay as they are, and `stock_by_location` shows the negative value.
+- **Migration:** only [`migrations/008_stock_thresholds.sql`](./migrations/008_stock_thresholds.sql) creates the table, with its foreign keys to `ingredients` and `locations` and RLS like 004; the model has its own registry and `init_db` does not create it. **Run it in the Supabase SQL Editor before starting the API with this code:** without the table, `GET /products` and exits answer 503 `stock_thresholds_unavailable` and the log (`api.inventory`) asks for the migration. It is idempotent.
+- **Queries:** the list is three queries (four with `location_id`): the total, the stock per location and the configured minimums, whatever the number of ingredients and orders. There are no routes to edit or delete ingredients or orders: a `PUT`, `PATCH` or `DELETE` on them answers 405, which is the rejection measured by the `direct_stock_edit_rejected` metric (the backoffice triggers it with the "Ajustar stock" action).
 
 ### Queries without N+1
 
-The API only uses `sqlmodel` (`select`, `func`, `col`, `union_all`…), with no direct SQLAlchemy. `GET /products` is a single query (ingredients with two subqueries that add up entries and exits) and `GET /orders` is two, with or without filters and pages: the page (a `UNION ALL` of entries and exits, each with a `join` to the ingredient) and the total for `X-Total-Count`, whatever the number of rows. `tests/inventory/test_queries.py` checks this by counting the SQL statements.
+The API only uses `sqlmodel` (`select`, `func`, `col`, `union_all`…), with no direct SQLAlchemy. `GET /products` is three queries (the ingredients with two subqueries that add up entries and exits for the total, the stock per location and the configured minimums; one more with `location_id`, to read its country) and `GET /orders` is two, with or without filters and pages: the page (a `UNION ALL` of entries and exits, each with a `join` to the ingredient) and the total for `X-Total-Count`, whatever the number of rows. `tests/inventory/test_queries.py` checks this by counting the SQL statements.
 
 ### Read cache
 

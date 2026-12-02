@@ -37,9 +37,9 @@ products_cache: TTLCache[bytes] = TTLCache(PRODUCTS_TTL_SECONDS)
 orders_cache: TTLCache[tuple[bytes, int]] = TTLCache(ORDERS_TTL_SECONDS, max_entries=ORDERS_MAX_ENTRIES)
 
 
-def products_key(country: str | None) -> str:
-    """Una entrada por filtro: todos los mercados, CO o US."""
-    return f"products:{country or 'all'}"
+def products_key(country: str | None, location_id: int | None = None) -> str:
+    """Una entrada por filtro: país (todos, CO o US) y local (todos o uno, PR 5)."""
+    return f"products:{country or 'all'}:{location_id or 'all'}"
 
 
 def orders_key(filters: OrderFilters, limit: int | None, offset: int) -> str:

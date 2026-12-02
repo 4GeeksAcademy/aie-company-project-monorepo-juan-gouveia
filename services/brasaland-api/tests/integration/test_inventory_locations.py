@@ -98,7 +98,8 @@ def test_the_location_is_checked_before_the_stock(api, headers, beef):
 def test_an_exit_rejected_by_the_location_frees_the_ingredient_for_the_next_one(api, headers, beef):
     assert api.post(f"{BASE}/orders/outbound", json=exit_data(location_id=10), headers=headers).status_code == 422
 
-    assert api.post(f"{BASE}/orders/outbound", json=exit_data(location_id=2), headers=headers).status_code == 201
+    # La siguiente, en el local donde está la carne (Medellín Centro): el stock es por local (PR 5).
+    assert api.post(f"{BASE}/orders/outbound", json=exit_data(location_id=1), headers=headers).status_code == 201
     assert stock(api, headers) == 45.0
 
 

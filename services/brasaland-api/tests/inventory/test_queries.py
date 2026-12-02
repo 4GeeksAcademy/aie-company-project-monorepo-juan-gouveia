@@ -50,7 +50,10 @@ def populate(add_ingredient, add_entry, add_exit):
 def test_products_list_query_count_does_not_grow(populate, session, query_counter, size):
     populate(size)
 
-    assert query_counter(lambda: list_ingredients(session)) == 1
+    # El total, el stock de cada local y los mínimos configurados: una consulta cada uno (PR 5).
+    assert query_counter(lambda: list_ingredients(session)) == 3
+    # Con local, una más para leer su país en el catálogo.
+    assert query_counter(lambda: list_ingredients(session, location_id=1)) == 4
     assert {item.current_stock for item in list_ingredients(session)} == {12.0}
 
 
@@ -82,4 +85,4 @@ def test_a_filtered_page_is_still_one_query(populate, session, query_counter, si
 def test_single_product_is_a_single_query(populate, session, query_counter):
     populate(3)
 
-    assert query_counter(lambda: get_product(2, session=session)) == 1
+    assert query_counter(lambda: get_product(2, session=session)) == 3

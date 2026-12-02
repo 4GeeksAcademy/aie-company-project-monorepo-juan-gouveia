@@ -82,7 +82,7 @@ def test_created_product_starts_at_zero_and_is_listed(api, headers):
     created = api.post(f"{BASE}/products", json=ingredient_data(), headers=headers)
 
     assert created.status_code == 201
-    assert created.json() == {**ingredient_data(), "id": 1, "current_stock": 0.0}
+    assert created.json() == {**ingredient_data(), "id": 1, "current_stock": 0.0, "stock_by_location": []}
     assert api.get(f"{BASE}/products", headers=headers).json() == [created.json()]
     assert api.get(f"{BASE}/products/1", headers=headers).json() == created.json()
 
@@ -101,6 +101,58 @@ def test_duplicate_sku_is_409(api, headers, beef):
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "duplicate_sku"
+
+
+def test_location_filter_gives_the_stock_and_minimum_of_that_location(api, headers, beef):
+    # PR 5 (D1): `current_stock` sigue siendo el total; el local va en `stock_by_location`.
+    response = api.get(f"{BASE}/products", params={"location_id": 1}, headers=headers)
+    single = api.get(f"{BASE}/products/1", params={"location_id": 2}, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()[0]["current_stock"] == 50.0
+    assert response.json()[0]["stock_by_location"] == [
+        {"location_id": 1, "stock": 50.0, "min_quantity": 40.0, "min_source": "unit"}
+    ]
+    assert single.json()["stock_by_location"] == [
+        {"location_id": 2, "stock": 0.0, "min_quantity": 40.0, "min_source": "unit"}
+    ]
+
+
+@pytest.mark.parametrize("location_id", [0, 15, "uno"])
+def test_location_filter_out_of_range_is_422(api, headers, location_id):
+    for path in (f"{BASE}/products", f"{BASE}/products/1"):
+        response = api.get(path, params={"location_id": location_id}, headers=headers)
+
+        assert response.status_code == 422
+        assert response.json()["error"]["details"][0]["field"] == "location_id"
+
+
+def test_location_of_another_country_is_422_for_one_product(api, headers, beef):
+    response = api.get(f"{BASE}/products/1", params={"location_id": 10}, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "location_country_mismatch"
+
+
+def test_exit_cannot_use_the_stock_of_another_location(api, headers, beef):
+    # La carne está en Medellín Centro (local 1): Laureles (2) no puede consumirla.
+    response = api.post(f"{BASE}/orders/outbound", json=exit_data(quantity=3.0, location_id=2), headers=headers)
+
+    assert response.status_code == 400
+    assert response.json()["error"]["message"] == (
+        "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Laureles. Disponible: 0, solicitado: 3."
+    )
+    assert api.get(f"{BASE}/orders", headers=headers).json()["outbound"] == []
+
+
+def test_openapi_documents_the_location_stock_contract():
+    spec = app.openapi()
+    products = spec["paths"][f"{BASE}/products"]["get"]
+    outbound = spec["paths"][f"{BASE}/orders/outbound"]["post"]
+
+    assert {param["name"] for param in products["parameters"]} == {"country", "location_id"}
+    assert outbound["responses"]["201"]["content"]["application/json"]["schema"]["$ref"].endswith("IngredientExitCreated")
+    assert "503" in outbound["responses"]
 
 
 def test_country_filter_and_invalid_country(api, headers):
@@ -147,7 +199,8 @@ def test_exit_above_stock_is_400_with_message_and_writes_nothing(api, headers, b
     assert response.json() == {
         "error": {
             "code": "insufficient_stock",
-            "message": "Stock insuficiente para el ingrediente 'Falda de ternera'. Disponible: 50, solicitado: 60.",
+            "message": "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Centro. "
+            "Disponible: 50, solicitado: 60.",
         }
     }
     assert api.get(f"{BASE}/orders", headers=headers).json()["outbound"] == []
@@ -211,6 +264,11 @@ def test_order_creation_returns_the_flat_projection(api, make_user, beef):
         "location_id": exit_data()["location_id"],
         "created_at": body["created_at"],
         "user_uuid": user.id,
+        # El stock del local y su mínimo (PR 5, D6): la carne tenía 50 kg y el mínimo del kg es 40.
+        "location_stock_before": 50.0,
+        "location_stock_after": 48.0,
+        "min_quantity": 40.0,
+        "min_source": "unit",
     }
 
 

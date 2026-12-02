@@ -13,6 +13,7 @@ from app.domains.incidents.dependencies import get_incident_repository, get_repo
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.repository import LastAnalysisRepository
 from app.domains.inventory.cache import invalidate_inventory
+from app.domains.inventory.thresholds import THRESHOLDS_METADATA
 from app.domains.locations.service import locations_cache
 from app.domains.suppliers.dependencies import get_repository as get_supplier_repository
 from app.domains.suppliers.repository import SupplierRepository
@@ -120,6 +121,8 @@ def inventory_engine(tmp_path):
     init_db(engine)
     # En Supabase, `locations` la crea y la llena la migración 004 (init_db no la conoce).
     seed_locations(engine)
+    # Y `stock_thresholds`, la 008 (mínimos por local; init_db tampoco la conoce).
+    THRESHOLDS_METADATA.create_all(engine)
     # Y las tablas de `reporting`, la 005: aquí, las mismas que define data/pipelines.
     reporting_metadata.create_all(engine)
     # Cada prueba tiene su propia base: las cachés en memoria del proceso (inventario, locales y reporte

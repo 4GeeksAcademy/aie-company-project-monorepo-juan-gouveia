@@ -69,6 +69,17 @@ def test_cada_filtro_de_pais_tiene_su_propia_entrada(api, headers, beef):
     assert (colombia.headers["X-Cache"], usa.headers["X-Cache"]) == ("MISS", "MISS")
 
 
+def test_cada_local_tiene_su_propia_entrada(api, headers, beef):
+    # PR 5: el stock de cada local es distinto, así que `location_id` forma parte de la clave.
+    centro = api.get(PRODUCTS, params={"location_id": 1}, headers=headers)
+    laureles = api.get(PRODUCTS, params={"location_id": 2}, headers=headers)
+    centro_again = api.get(PRODUCTS, params={"location_id": 1}, headers=headers)
+
+    assert centro.json()[0]["stock_by_location"][0]["stock"] == 50.0
+    assert laureles.json()[0]["stock_by_location"][0]["stock"] == 0.0
+    assert [r.headers["X-Cache"] for r in (centro, laureles, centro_again)] == ["MISS", "MISS", "HIT"]
+
+
 def test_una_entrada_limpia_las_dos_caches(api, headers, beef):
     api.get(PRODUCTS, headers=headers)
     api.get(ORDERS, headers=headers)
