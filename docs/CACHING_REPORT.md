@@ -175,6 +175,8 @@ El briefing define el lazy loading como "diferir la carga de componentes **o dat
 | `/gestor-incidencias`: resumen visible | 2 517 ms, 168 808 nodos, 219 MB | **459 ms**, 1 250 nodos, 18 MB (incluye ~234 ms de la API) |
 | Gestor: cambiar el estado de una incidencia, hasta el siguiente fotograma | 740 ms (CPU x4: **6 770 ms**) | **11 ms** (CPU x4: 71 ms) |
 
+> **Cambio posterior (paginación, 2026-12-02):** el historial y el gestor ya no descargan la lista entera: piden cada página de 50 a la API, y `useShowMore` se retiró. Ver la nota al final de §7.
+
 Se descartó un desplegable de 25/50/100 filas. Junto a "Mostrar más" el número cambia de significado (¿filas por página o por clic?), y es ambiguo al cambiarlo con 200 filas ya visibles. El paso fijo de 50 es más simple y suficiente para un historial que se consulta sobre todo por arriba.
 
 ### 4.4 `useMemo`: el filtro del historial de órdenes
@@ -200,6 +202,8 @@ const filtered = useMemo(
 - **`useDeferredValue`:** el campo de búsqueda responde al momento, y el filtro se recalcula cuando el navegador queda libre.
 - **Beneficio estimado** (no medido con el Profiler): ~30 ms ahorrados por clic en "Mostrar más" en un móvil.
 - **Qué no se memoizó:** el recuento por tipo que hacía antes `OrdersPanel` (0,26 ms; 3 ms con CPU x4) es trivial. Ahora sale de la misma pasada del filtro.
+
+> **Cambio posterior (paginación, 2026-12-02):** los filtros pasaron a la API (`type` y `q`, también sin tildes), así que `filterOrders`, su `useMemo` y `useDeferredValue` se retiraron; el texto se envía 300 ms después de la última pulsación. Ver la nota al final de §7.
 
 ## 5. Intercambios reconocidos
 
@@ -262,7 +266,7 @@ Con volumen, `GET /incidents` cuesta 234 ms, `/incidents/summary` 43 ms y `/supp
 
 ## 7. Límites y trabajo futuro
 
-- **Paginar en la API.** `GET /inventory/orders` y `GET /incidents` siguen devolviendo todo. La caché acelera las peticiones repetidas y "Mostrar más" acelera el render, pero el primer fallo (1,1 s) y la descarga siguen creciendo con los datos. Es la solución de fondo y exige cambiar el contrato con el backoffice.
+- **Paginar en la API.** `GET /inventory/orders` y `GET /incidents` siguen devolviendo todo. La caché acelera las peticiones repetidas y "Mostrar más" acelera el render, pero el primer fallo (1,1 s) y la descarga siguen creciendo con los datos. Es la solución de fondo y exige cambiar el contrato con el backoffice. **Hecho el 2026-12-02** (nota de abajo), sin cambiar el contrato: sin `limit`, los dos endpoints siguen devolviendo todo.
 - **Invalidación entre procesos.** Cuando la API escale a varios workers:
   1. **Redis compartido.** Todos los workers ven la misma caché, y una invalidación los alcanza a todos. Es la evolución natural.
   2. **`LISTEN/NOTIFY` de PostgreSQL.** Con triggers en las tres tablas, cubriría también los scripts y el panel de Supabase. Requiere migraciones (hoy solo hay `create_all`) y una conexión directa: el pooler de transacciones no admite `LISTEN`.
@@ -271,6 +275,25 @@ Con volumen, `GET /incidents` cuesta 234 ms, `/incidents/summary` 43 ms y `/supp
 - **Profiler de React:** el beneficio del `useMemo` está estimado con mediciones del cálculo, no con un perfil de renders en React DevTools.
 
 **Cambio posterior (cola de tareas, ticket #DEV-55, 2026-11-25).** El reporte técnico de telemetría, posterior a este informe, tenía su propia caché en memoria de 60 s por combinación de parámetros (`report_cache`, con `X-Cache`). Al convertirse en tarea asíncrona (`POST /telemetry/report` → `202` y `GET /tasks/{task_id}`), esa caché se retira: la sustituye la deduplicación en Redis, que con la misma clave (los parámetros recibidos, `now` para el que falte) devuelve el mismo `task_id` mientras la tarea vive y 60 s después de terminar bien. Es la primera pieza compartida entre procesos, en la línea de la opción 1 de arriba. Las cachés del inventario, de los locales y del reporte semanal no cambian. Detalle en `services/brasaland-api/README.md`, sección "Telemetry technical report".
+
+**Cambio posterior (paginación, PR 3, 2026-12-02).** `GET /incidents` y `GET /inventory/orders` aceptan `limit` (1–200) y `offset` opcionales y devuelven el total filtrado en `X-Total-Count`; sin `limit` devuelven todo, como antes. `GET /inventory/orders` acepta además `type`, `q` (nombre o SKU, sin distinguir mayúsculas ni tildes) e `ingredient_id`, y pagina entradas y salidas juntas en una consulta `UNION ALL`. Su caché guarda cada combinación de filtros y página con su total, con un tope de 256 entradas (`TTLCache(max_entries=...)`), porque `q` es texto libre. El backoffice pide páginas de 50 en el historial y en el gestor, y la telemetría del inventario pide solo las entradas del producto. Medido con los datos `VOL-` (API local, un proceso; mediana de 10 peticiones medidas desde el cliente, con la descarga):
+
+| Petición | Tamaño | Tiempo |
+|---|---|---|
+| `GET /incidents` (todas, 10 097) | 3,4 MB | 285 ms |
+| `GET /incidents?limit=50` (también con `offset=5000`) | 17 KB | 204–213 ms |
+| `GET /incidents?status=open&limit=50` | 17 KB | 134 ms |
+| `GET /inventory/orders` (todas, 21 171), `MISS` / `HIT` | 6,3 MB | 1 319 ms / 17 ms |
+| `GET /inventory/orders?limit=50`, `MISS` / `HIT` | 15 KB | 179 ms / 16 ms |
+| Desglose del historial: `?type=inbound&limit=1`, `MISS` | 337 B | 177 ms |
+| Búsqueda: `?q=platano&limit=50` y otras nueve, `MISS` | 15 KB | 172 ms |
+| Telemetría: `?ingredient_id=X&type=inbound`, `MISS` | ~1 KB | 160 ms |
+
+- **Incidencias:** la descarga baja de 3,4 MB a 17 KB por página, pero el tiempo apenas cambia (de 285 a ~205 ms): TinyDB sigue leyendo el archivo entero en cada consulta (§6.4). Lo resolvería la migración a PostgreSQL.
+- **Órdenes:** el primer fallo baja de 1,3 s a ~180 ms y la descarga, de 6,3 MB a 15 KB. Abrir el historial cuesta dos peticiones de ese orden (la página y el desglose), en paralelo.
+- **Telemetría del inventario:** cada entrada y cada merma descargaban los 6,3 MB del historial, y siempre con un fallo de ~1,3 s, porque esa misma escritura acababa de vaciar la caché. Ahora piden unas pocas entradas del producto (~160 ms).
+- **Búsqueda contra Supabase:** "platano" encuentra 293 órdenes y "limon" 283, así que la comparación sin tildes funciona en PostgreSQL.
+- **BFF:** `X-Total-Count` llega al navegador a través del intermediario (`/api/incidents` y `/api/inventory/orders`).
 
 ## 8. Verificación
 

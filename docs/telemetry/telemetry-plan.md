@@ -683,7 +683,7 @@ Ningún componente llama a `track()` por su cuenta: los eventos salen de la capa
 | `form_validation_failed` | Oportunidad | `hooks/useFormTelemetry.ts` | La validación del navegador bloquea el envío (entrada, salida, incidencia, proveedor, login y registro) |
 | `form_abandoned` | Oportunidad | `hooks/useFormTelemetry.ts` | Salir, cerrar el modal o cerrar la pestaña con el formulario empezado |
 | `list_filter_applied` | Oportunidad | `hooks/useListFilterTelemetry.ts` | Cambio de filtro en el historial, el gestor o el directorio |
-| `list_page_extended` | Oportunidad | `hooks/useShowMore.ts` | "Mostrar más" en el historial o el gestor |
+| `list_page_extended` | Oportunidad | `hooks/useOrders.ts` y `hooks/useIncidents.ts` (`pageExtendedProperties`, en `lib/telemetry/navigation.ts`) | "Mostrar más" en el historial o el gestor, al pedir la página siguiente a la API; `total_rows` es el total de `X-Total-Count` |
 | `api_latency_recorded` | Oportunidad | `lib/api-client.ts` → `api-events.ts` | Toda llamada con respuesta (muestreada) |
 | `page_performance_recorded` | Oportunidad | `TelemetryRoot.tsx` (`useReportWebVitals`) → `lib/telemetry/performance.ts` | Al ocultar la pestaña, una vez por carga |
 | `api_error_returned` | Oportunidad | `lib/api-client.ts` → `api-events.ts` | Cualquier 4xx |
