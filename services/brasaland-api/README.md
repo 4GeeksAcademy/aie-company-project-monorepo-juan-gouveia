@@ -715,7 +715,7 @@ The incident file type is validated by extension, not by `Content-Type`, because
 
 ## Who uses it
 
-- **`uis/backoffice`:** through its intermediary `app/api/[...path]/route.ts` (BFF pattern), with the server variable `API_BASE_URL=http://localhost:8000/api/v1`. The browser does not call the API directly, so no CORS is needed; the only exception is the telemetry receiver (see [Telemetry receiver](#telemetry-receiver-post-telemetryevents)). The `/incidencias` and `/proveedores` tools use it, and so do the session views (`/login`, `/register`). The browser stores the token in `localStorage` and sends it in `Authorization: Bearer`; the intermediary forwards it as is (ticket AUTH-02).
+- **`uis/backoffice`:** through its intermediary `app/api/[...path]/route.ts` (BFF pattern), with the server variable `API_BASE_URL=http://localhost:8000/api/v1`. The browser does not call the API directly, so no CORS is needed; the only exception is the telemetry receiver (see [Telemetry receiver](#telemetry-receiver-post-telemetryevents)). The `/incidencias` and `/proveedores` tools use it, and so do the session views (`/login`, `/register`). Since PR 7a the token never reaches the browser: the intermediary stores it in an `httpOnly` cookie and adds it in `Authorization: Bearer` on every forward. The API does not change: it still receives the token in that header.
 - **`scripts/incident-report/analyze.py`:** uses the same rules as the API, from `packages/shared`; it does not use HTTP.
 - **`scripts/seed_incidents.py`:** loads the historical CSV into the incident manager through the API repository (`IncidentRepository`) on Supabase; it does not use HTTP.
 

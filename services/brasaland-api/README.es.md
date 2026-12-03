@@ -715,7 +715,7 @@ Ejemplo de 422:
 
 ## Quién la usa
 
-- **`uis/backoffice`:** a través de su intermediario `app/api/[...path]/route.ts` (patrón BFF), con la variable de servidor `API_BASE_URL=http://localhost:8000/api/v1`. El navegador no llama a la API directamente, así que no hace falta CORS; la única excepción es el receptor de telemetría (ver [Receptor de telemetría](#receptor-de-telemetría-post-telemetryevents)). Lo usan las herramientas `/incidencias` y `/proveedores`, y las vistas de sesión (`/login`, `/register`). El navegador guarda el token en `localStorage` y lo envía en `Authorization: Bearer`; el intermediario lo reenvía tal cual (ticket AUTH-02).
+- **`uis/backoffice`:** a través de su intermediario `app/api/[...path]/route.ts` (patrón BFF), con la variable de servidor `API_BASE_URL=http://localhost:8000/api/v1`. El navegador no llama a la API directamente, así que no hace falta CORS; la única excepción es el receptor de telemetría (ver [Receptor de telemetría](#receptor-de-telemetría-post-telemetryevents)). Lo usan las herramientas `/incidencias` y `/proveedores`, y las vistas de sesión (`/login`, `/register`). Desde el PR 7a el token no llega al navegador: el intermediario lo guarda en una cookie `httpOnly` y lo añade en `Authorization: Bearer` en cada reenvío. La API no cambia: sigue recibiendo el token en esa cabecera.
 - **`scripts/incident-report/analyze.py`:** usa las mismas reglas que la API, desde `packages/shared`; no usa HTTP.
 - **`scripts/seed_incidents.py`:** carga el histórico del CSV en el gestor de incidencias usando el repositorio de la API (`IncidentRepository`) sobre Supabase; no usa HTTP.
 

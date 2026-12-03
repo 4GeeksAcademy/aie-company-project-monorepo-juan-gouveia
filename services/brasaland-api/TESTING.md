@@ -12,7 +12,7 @@
 | **Supplier and incident unit tests** (API-042) | `tests/suppliers/` and `tests/incidents/` | The logic of the 6 supplier directory endpoints and the 5 incident manager endpoints, without HTTP. **11 modules and 101 cases**. See "API-042: suppliers and incident manager". |
 | **HTTP integration** | `tests/integration/` | The HTTP contract with the backoffice: protected routes, status codes, the `{"error": {...}}` format and headers. These are the router tests that already existed: 99 for authentication (214 cases with parametrization), plus the supplier, incident manager and CSV analyzer ones (60 tests and 90 cases, moved in API-042). 304 cases in all at the time; inventory (Milestone 5) and the serialization audit, which adds the `test_response_models.py` guard, bring the folder to 334, and the inventory cache (`test_inventory_cache.py`) to 347. They carry the `integration` marker, applied to the whole folder by `tests/integration/conftest.py`. |
 | **Rest of the API** | `tests/core/` and `tests/domains/` | Configuration, security, email, errors, `create-admin`, and each domain's models, repositories and seeds. |
-| **Backoffice Jest** (AUTH-088) | `uis/backoffice/__tests__/auth/` | The backoffice's TypeScript authentication logic: form validation, post-login destination, the token in `localStorage`, and how API errors are split across fields. 55 tests. See "Backoffice tests (Jest)". |
+| **Backoffice Jest** (AUTH-088) | `uis/backoffice/__tests__/auth/` | The backoffice's TypeScript authentication logic: form validation, post-login destination, the token in `localStorage` (since PR 7a, the cookie session), and how API errors are split across fields. 55 tests at delivery. See "Backoffice tests (Jest)". |
 | **Utility Jest** (FE-019) | `uis/backoffice/__tests__/utils/` | Date and metric formatters, the user-facing error message, and reading JSON responses. 35 tests. See "FE-019: frontend utilities". |
 
 ## How to run them
@@ -389,6 +389,8 @@ With the draft cases done, a dedicated pass was made with the AI agent (Claude C
 ## Backoffice tests (Jest)
 
 They cover the TypeScript authentication logic of `uis/backoffice`. The frontend doesn't generate tokens or compute hashes (that lives in the API), so what's tested are its authentication utilities. Each function has at least one happy-path case and one failure case.
+
+> **Later change (PR 7a, 2026-12-03):** the token moved from `localStorage` to an `httpOnly` cookie set by the intermediary. `lib/auth/token.ts` and `token.test.ts` are gone; they are replaced by `session.test.ts` (the session's public data and the cross-tab notice with `BroadcastChannel`) and `jwt.test.ts` (the `readTokenClaims` cases), and `__tests__/bff/` tests the cookie, the origin check and `proxy.ts`. The table and counts are still those of the AUTH-088 delivery.
 
 - **Configuration:** `jest.config.js` (in `.js` so `ts-node` isn't needed), with ts-jest and the `@/` alias. The environment is `node`; `token.test.ts` and `navigation.test.ts` request `jsdom` in their header because they use `localStorage` and `window`.
 

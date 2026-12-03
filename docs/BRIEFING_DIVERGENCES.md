@@ -36,6 +36,7 @@ Registro de cada punto en que la implementación se aparta de un briefing o de l
 23. [Cola de tareas asíncronas](#cola-de-tareas-asíncronas) (ticket #DEV-55, rama `feature/async-tasks`)
 24. [Stock y mínimos por local (PR 5)](#stock-y-mínimos-por-local-pr-5) (brechas B3 y B10 del plan de telemetría, rama `feature/stock-by-location`)
 25. [TinyDB a Supabase (PR 6)](#tinydb-a-supabase-pr-6) (proveedores e incidencias en Supabase, unión con el inventario y huecos de Compras, rama `feature/tinydb-to-supabase`)
+26. [Sesión en una cookie `httpOnly` (PR 7a)](#sesión-en-una-cookie-httponly-pr-7a) (riesgos de AUTH-02, rama `feature/auth-cookie-session`)
 
 ---
 
@@ -294,6 +295,8 @@ Ticket AUTH-02: vistas de login, registro y perfil, protección de las vistas qu
 Las diferencias son de camino (el token pasa por el intermediario), de la propuesta de arquitectura y de lo que el ticket no concreta.
 
 > **Estado:** implementado y verificado. Solo hay una app afectada, `uis/backoffice`: es la única app Next.js aparte del website, que sigue intacto.
+>
+> **Cambio posterior (PR 7a, 2026-12-03):** el token ya no vive en `localStorage`, sino en una cookie `httpOnly` que gestiona el intermediario, y `proxy.ts` protege las vistas desde el servidor. Es una divergencia deliberada de este ticket, por seguridad: ver [Sesión en una cookie `httpOnly` (PR 7a)](#sesión-en-una-cookie-httponly-pr-7a). Lo que sigue describe la entrega de AUTH-02.
 
 | Qué | Ticket o propuesta | Implementación | Motivo principal |
 | --- | --- | --- | --- |
@@ -315,6 +318,8 @@ El backoffice ya llamaba a la API a través de su intermediario (BFF) `app/api/[
 ### 2. `localStorage` frente a la propuesta de arquitectura
 
 La propuesta (5.2) preveía que el servidor de Next.js guardara la sesión en una cookie `httpOnly` y añadiera el token en el intermediario, de modo que el token nunca llegara al navegador. El ticket exige `localStorage`, y manda el ticket. La propuesta se ha actualizado para reflejarlo.
+
+> **Resuelto en el PR 7a (2026-12-03):** el coste de abajo era el riesgo anotado de AUTH-02, y el PR 7a lo cerró con la cookie que preveía la propuesta ([sección propia](#sesión-en-una-cookie-httponly-pr-7a)).
 
 - **Coste:** un script inyectado en la página (XSS) podría leer el token. Con una cookie `httpOnly` no podría.
 - **Lo que lo limita:** el token caduca (`ACCESS_TOKEN_EXPIRE_MINUTES`); la API vuelve a leer el usuario en cada petición, así que desactivar o borrar una cuenta corta el acceso al momento; y la interfaz no inserta HTML de terceros.
@@ -719,7 +724,7 @@ El checklist sugiere probar la generación de tokens, la validación y los helpe
 
 - la validación de los formularios (`lib/auth/validation.ts`), con los mismos límites que la API;
 - `safeNext` y `loginUrl` (`lib/auth/navigation.ts`), que impiden las redirecciones abiertas tras el login;
-- el token en `localStorage` (`lib/auth/token.ts`), incluido el almacenamiento bloqueado;
+- el token en `localStorage` (`lib/auth/token.ts`), incluido el almacenamiento bloqueado (desde el PR 7a el token está en una cookie `httpOnly`; `token.ts` y sus pruebas los sustituyen `lib/auth/session.ts` y `lib/auth/jwt.ts`, con `session.test.ts` y `jwt.test.ts`);
 - el reparto de los errores de la API por campo (`lib/auth/api-errors.ts`) y `errorFromStatus`.
 
 La configuración es `jest.config.js` (la consigna admite `.ts` o `.js`; `.ts` exigiría `ts-node`). Se añadió `jest-environment-jsdom` porque `token.ts` y `navigation.ts` necesitan `window` y `localStorage`; las demás pruebas se ejecutan en `node`. `jest --coverage` se ejecuta con `npm run test:coverage` (o `npx jest --coverage`) desde `uis/backoffice/`.
@@ -2268,3 +2273,44 @@ Las verificaciones de las secciones [Directorio de proveedores](#directorio-de-p
 | Compras consolidadas | ✅ | `test_supplier_purchases.py` (agrupación, sin coste, período, filtro, 422, 401); revisadas en `/proveedores` por el desarrollador |
 | Reglas de dependencia entre dominios | ✅ | `tests/core/test_domain_boundaries.py` |
 | Guarda de serialización | ✅ | 47 operaciones auditadas (S7 y P1 en `docs/serialization-audit.md`) |
+
+## Sesión en una cookie `httpOnly` (PR 7a)
+
+Rama `feature/auth-cookie-session` (2026-12-03), primera mitad del PR 7 del plan de PR ("riesgos de AUTH-02"); la segunda, el PR 7b, cerrará el registro y añadirá permisos por rol. Decisiones del desarrollador D1–D3 en `memory-bank/progress.md`.
+
+AUTH-02 pidió guardar el token en `localStorage`, y así se entregó ([apartado 2](#2-localstorage-frente-a-la-propuesta-de-arquitectura)). Ese apartado dejó anotado el coste: un script inyectado en la página podría leer el token. Este PR lo resuelve como preveía la propuesta de arquitectura (5.2): el token vive en una cookie que JavaScript no puede leer. **Es una divergencia deliberada del ticket AUTH-02, decidida por el desarrollador por seguridad** (D1: "está más que justificado por seguridad").
+
+| Tema | Ticket AUTH-02 | Implementación | Motivo |
+| --- | --- | --- | --- |
+| Dónde vive el token | `localStorage` | Cookie `brasaland_session`: `HttpOnly`, `SameSite=Lax`, `Secure` fuera de `localhost`, `Path=/`, caduca con el `exp` del token | Un script inyectado no puede leerla (D1) |
+| Quién la guarda | El navegador, tras el login | El intermediario, en `/api/auth/login` y `/api/auth/change-password`; `/api/auth/logout` la borra | El token no llega al navegador |
+| "Adjuntar el token a cada llamada protegida" | `Authorization: Bearer` desde el navegador | El intermediario la convierte en `Authorization: Bearer`; el que envíe el navegador se ignora | La API no cambia: sigue recibiendo el token en esa cabecera |
+| Guard de las vistas | Layout guard o hook en el cliente | `proxy.ts` (servidor) sin cookie redirige al login; el guard del cliente sigue validando con `GET /auth/me` | Con cookie, el servidor sí puede comprobar la sesión |
+| Al expirar (401) | Borrar el token y redirigir al login | Borrar la cookie (`POST /api/auth/logout`) y redirigir con el motivo, como antes | Mismo comportamiento visible |
+| Varias pestañas | — (el ticket no lo pide) | `BroadcastChannel` en lugar del evento `storage` | Sin `localStorage` no hay evento `storage` |
+
+### 1. Peticiones falsificadas desde otro sitio (CSRF)
+
+Una cookie viaja sola en cada petición al backoffice, así que hay que impedir que otra web la aproveche. `SameSite=Lax` ya evita que el navegador la envíe en un `POST` lanzado desde otro sitio; además, el intermediario rechaza con 403 `cross_site_request` todo `POST`, `PUT`, `PATCH` o `DELETE` cuyo `Origin` (o, si falta, `Sec-Fetch-Site`) no sea el del backoffice, sin llegar a llamar a la API. Una petición sin ninguna de las dos cabeceras no viene de un navegador, que es el único que tendría una cookie ajena que aprovechar.
+
+### 2. Lo que sigue llegando al navegador
+
+El intermediario devuelve, en lugar del token, sus datos públicos: `user_id` (el `sub`), `issued_at` y `expires_at`. El navegador guarda `sub` e `iat` en `localStorage` (`brasaland.session`) para la telemetría, que identifica la sesión con el UUID de la cuenta y mide la antigüedad del token al caducar ([captura de telemetría](#captura-de-eventos-de-telemetría)). No sirven para autenticarse ni para decidir permisos. Los eventos y sus campos no cambian. Si el navegador bloquea `localStorage`, la sesión funciona igual y la telemetría sale sin usuario; desaparece el aviso de AUTH-02 "Tu navegador no permite guardar la sesión".
+
+### 3. Límites
+
+- **`proxy.ts` solo mira si hay cookie:** con una cookie caducada o revocada, la vista se entrega vacía, `GET /auth/me` responde 401 y el navegador va al login. Quien decide si el token vale sigue siendo la API.
+- **Cerrar sesión depende del intermediario:** si `POST /api/auth/logout` no llega, la cookie sigue hasta que caduca el token. La API no guarda sesiones, así que no hay nada que revocar en ella.
+- **Las sesiones abiertas antes del despliegue** tienen que volver a iniciarse una vez: el token de `localStorage` ya no se usa.
+
+### Verificación
+
+| Criterio | Cumplimiento | Evidencia |
+| --- | --- | --- |
+| La cookie es `httpOnly` y caduca con el token | ✅ | `__tests__/bff/session.test.ts`; en el navegador, `brasaland_session` con la marca HttpOnly (prueba del desarrollador, 2026-12-03) |
+| El token no llega al navegador | ✅ | `__tests__/bff/proxy.test.ts` (la respuesta del login no lo incluye); en el navegador, sin token en `localStorage` |
+| El intermediario añade el token e ignora el del navegador | ✅ | `proxy.test.ts`; en vivo, un `Authorization` enviado por el navegador da 401 |
+| Escrituras de otro sitio rechazadas | ✅ | `session.test.ts` y `proxy.test.ts`; en vivo, login y `PATCH` desde otro origen dan 403 `cross_site_request` |
+| Vistas protegidas sin cookie van al login | ✅ | `__tests__/bff/proxy-file.test.ts`; en vivo, `/`, `/proveedores`, `/inventario/ingredientes` y `/account/profile` redirigen a `/login?next=…` |
+| Cierre de sesión, caducidad y varias pestañas | ✅ | `__tests__/auth/session.test.ts` y `__tests__/bff/logout.test.ts`; en el navegador, cerrar sesión en una pestaña lleva a la otra al login, y cambiar la contraseña mantiene la sesión (prueba del desarrollador) |
+| Telemetría sin leer el token | ✅ | `__tests__/telemetry/` con los datos públicos de la sesión; los eventos no cambian |
