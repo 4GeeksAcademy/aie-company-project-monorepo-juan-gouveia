@@ -250,8 +250,9 @@ El procesador de reportes de incidentes (`scripts/incident-report/`) está compl
 | #32 Linter de Python: Ruff | `feature/ruff` → `main` | ✅ Fusionado (2026-12-01) |
 | #33 Paginación de `GET /incidents` y `GET /inventory/orders` | `feature/pagination` → `main` | ✅ Fusionado (2026-12-02) |
 | #34 Alertas de precio a la vista | `feature/price-alerts` → `main` | ✅ Fusionado (2026-12-02) |
+| #35 Stock y mínimos por local | `feature/stock-by-location` → `main` | ✅ Fusionado (2026-12-02) |
 
-- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge de la cadena es `9ba8a31`; después se abrieron y fusionaron desde `main` el #30 (merge `a187aca`, 2026-11-30) el #31 (merge `6f2289f`, 2026-12-01), el #32 (merge `6703401`, 2026-12-01) y el #33 (merge `edb3109`, 2026-12-02) y el #34 (merge `21e10d2`, 2026-12-02).
+- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge de la cadena es `9ba8a31`; después se abrieron y fusionaron desde `main` el #30 (merge `a187aca`, 2026-11-30) el #31 (merge `6f2289f`, 2026-12-01), el #32 (merge `6703401`, 2026-12-01) y el #33 (merge `edb3109`, 2026-12-02), el #34 (merge `21e10d2`, 2026-12-02) y el #35 (merge `cf443d2`, 2026-12-02).
 - **Ramas (2026-11-30):** todas las ramas fusionadas están borradas en local y en GitHub; solo queda `main`, más la rama de la tarea en curso.
 
 ### 1. Contexto y Configuración Inicial
@@ -394,7 +395,8 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
 
 ### Inmediatos (Sprint Actual)
 
-0. **Stock y mínimos por local (rama `feature/stock-by-location`)** — Completa (2026-12-02) y probada en el navegador (admin, gerente con local y usuario sin local), pendiente del PR; desde `main` (`21e10d2`). PR 5 del plan de PR: brechas B3 y B10 del plan de telemetría. Hoy el stock es global por ingrediente (D7 del Hito 5), no hay mínimos configurables y las cuentas no tienen local, así que `stock_threshold_triggered` no mide el quiebre de cada local y cualquier cuenta registra órdenes en cualquier local. Plan en `docs/_private/plan-stock-por-local.md`; decisiones del desarrollador:
+0. **TinyDB a Supabase (rama `feature/tinydb-to-supabase`)** — En curso (2026-12-03), desde `main` (`cf443d2`). PR 6 del plan de PR: `suppliers` e `incidents` pasan de TinyDB a Supabase con SQLModel, y las entradas del inventario se unen al directorio de proveedores. Usuarios y perfiles siguen en TinyDB (directiva de AUTH-01 y del Hito 5). Un solo PR con un commit por fase (decisión del desarrollador). Plan en `docs/_private/plan-tinydb-a-supabase.md`.
+0. **Stock y mínimos por local (rama `feature/stock-by-location`)** — Completa (2026-12-02) y probada en el navegador (admin, gerente con local y usuario sin local); PR #35 fusionado en `main` el mismo día (`cf443d2`); desde `main` (`21e10d2`). PR 5 del plan de PR: brechas B3 y B10 del plan de telemetría. Hoy el stock es global por ingrediente (D7 del Hito 5), no hay mínimos configurables y las cuentas no tienen local, así que `stock_threshold_triggered` no mide el quiebre de cada local y cualquier cuenta registra órdenes en cualquier local. Plan en `docs/_private/plan-stock-por-local.md`; decisiones del desarrollador:
    - **D1 (alcance):** stock por local en todo lo operativo (regla del 400, formularios, mínimos, quiebres); `GET /inventory/products` mantiene `current_stock` global, la fórmula de la regla 1 que comprueba el evaluador, y añade el stock por local.
    - **D2:** los 2 stocks negativos heredados de Medellín Laureles (salidas de prueba con la regla global) se dejan y se muestran con un aviso; no se inventan entradas.
    - **D3 (mínimos):** el de la unidad (40 kg, 25 litros, 100 unidades) más excepciones por ingrediente y local en una tabla `stock_thresholds`.
