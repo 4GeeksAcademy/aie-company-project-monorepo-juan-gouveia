@@ -3,7 +3,7 @@
 from app.domains.suppliers.models import SupplierCreate
 from app.domains.suppliers.router import create_supplier, delete_supplier, list_suppliers
 from tests.helpers import raises_api_error
-from tests.suppliers.helpers import supplier_data
+from tests.suppliers.helpers import RECORDER, supplier_data
 
 
 def test_dsu_f1_deleted_supplier_is_returned_and_disappears(repository, add_supplier):
@@ -21,7 +21,9 @@ def test_dsu_l1_name_of_deleted_supplier_can_be_used_again(repository, add_suppl
     removed = add_supplier(name="Carnes del Valle")
     delete_supplier(removed.id, repository=repository)
 
-    recreated = create_supplier(SupplierCreate(**supplier_data(name="carnes del valle")), repository=repository)
+    recreated = create_supplier(
+        SupplierCreate(**supplier_data(name="carnes del valle")), repository=repository, recorded_by=RECORDER
+    )
 
     assert recreated.name == "carnes del valle"
 

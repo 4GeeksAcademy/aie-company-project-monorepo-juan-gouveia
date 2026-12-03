@@ -215,6 +215,9 @@ class IngredientEntryRead(OrderReadBase):
     """Salida de POST /inventory/orders/inbound y de cada entrada en GET /inventory/orders."""
 
     supplier_name: str = Field(description="Proveedor de la entrega")
+    supplier_id: int | None = Field(
+        default=None, description="Proveedor del directorio (resuelto por el nombre); null si no está en él"
+    )
     unit_cost: float | None = Field(description="Coste por unidad, en la moneda del país; null en entradas anteriores")
 
 

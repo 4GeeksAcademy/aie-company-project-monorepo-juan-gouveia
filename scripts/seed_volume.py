@@ -44,6 +44,7 @@ from app.domains.incidents.models import Branch, IncidentCategory, IncidentOrigi
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
 from app.domains.inventory.seed import find_seed_user_uuid
 from app.domains.suppliers.database import SupplierRow
+from app.domains.suppliers.links import link_entries
 from app.domains.users.database import AuthStore, get_auth_db_path
 
 SKU_PREFIX = "VOL-"
@@ -396,6 +397,9 @@ def main(argv: list[str] | None = None) -> int:
     init_db(engine)
     with Session(engine) as session:
         inventory = seed_inventory(session, build_inventory(rng, supplier_names(session), user_uuid, now))
+        # Las entradas usan nombres del directorio: se unen a su proveedor (PR 6), como las de la API.
+        link_entries(session)
+        session.commit()
     if inventory is None:
         print("Inventario: ya había ingredientes VOL-, no se insertó nada.")
     else:

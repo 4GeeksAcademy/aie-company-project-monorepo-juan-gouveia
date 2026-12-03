@@ -16,6 +16,8 @@ moneda del país) e `IngredientExit.waste_reason` (motivo de la merma). Las dos 
 para las filas anteriores; los schemas exigen los valores en las órdenes nuevas. En una base que ya
 existía, `create_all` no añade columnas: se añaden con `migrations/001_inventory_unit_cost_waste_reason.sql`.
 
+Unión con el directorio de proveedores (PR 6): `IngredientEntry.supplier_id`, que añade la migración 009.
+
 Estas clases nunca salen de la API: los endpoints responden con los schemas de `schemas.py`.
 Los `Relationship` documentan la relación, pero el código no los recorre en bucles (problema N+1):
 las consultas cargan el ingrediente con un `join` (ver `service.py`).
@@ -66,6 +68,9 @@ class IngredientEntry(SQLModel, table=True):
     ingredient_id: int = Field(foreign_key="ingredients.id", index=True)
     quantity: float
     supplier_name: str = Field(max_length=SUPPLIER_NAME_MAX_LENGTH)
+    # Proveedor del directorio (PR 6), resuelto por la API desde `supplier_name`; NULL si el nombre no está
+    # en él. La clave foránea a `suppliers` está solo en la migración 009: esa tabla tiene un registro propio.
+    supplier_id: int | None = Field(default=None, index=True)
     # Coste por unidad del ingrediente, en COP o USD según el país. NULL en las entradas anteriores a B5.
     unit_cost: float | None = Field(default=None)
     location_id: int

@@ -53,6 +53,8 @@ interface OrderBase {
 // Orden de entrada: entrega de un proveedor.
 export interface IngredientEntry extends OrderBase {
   supplier_name: string;
+  // Proveedor del directorio, resuelto por la API desde el nombre (PR 6); null si no está en él.
+  supplier_id?: number | null;
   // Coste por unidad en la moneda del país del ingrediente (COP o USD); null en entradas anteriores
   // a la brecha B5.
   unit_cost: number | null;

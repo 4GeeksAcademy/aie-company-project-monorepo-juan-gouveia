@@ -7,6 +7,7 @@ import EmptyMessage from "@/components/EmptyMessage";
 import LoadingMessage from "@/components/LoadingMessage";
 import SupplierFilters from "@/components/proveedores/SupplierFilters";
 import SupplierList from "@/components/proveedores/SupplierList";
+import SupplierPurchases from "@/components/proveedores/SupplierPurchases";
 import RetryableError from "@/components/RetryableError";
 import { useListFilterTelemetry } from "@/hooks/useListFilterTelemetry";
 import { useSuppliers } from "@/hooks/useSuppliers";
@@ -85,6 +86,8 @@ export default function SupplierDirectory() {
           )}
         </>
       )}
+
+      <SupplierPurchases />
     </div>
   );
 }

@@ -112,3 +112,14 @@ class Supplier(SupplierBase):
 
     id: int = Field(description="ID asignado por la base (los proveedores copiados de TinyDB conservan el suyo)")
     updated_at: datetime = Field(description="Timestamp (UTC) de la última actualización de tarifa")
+
+
+class RateChange(BaseModel):
+    """Una tarifa del historial de un proveedor (PR 6): la del alta o la de un cambio de tarifa."""
+
+    rate_per_unit: float = Field(description="Tarifa por unidad registrada")
+    currency: Currency = Field(description="Moneda de la tarifa")
+    recorded_at: datetime = Field(description="Cuándo se registró (UTC)")
+    recorded_by: str | None = Field(
+        description="UUID del usuario que la registró; null en el seed y en la copia desde TinyDB"
+    )

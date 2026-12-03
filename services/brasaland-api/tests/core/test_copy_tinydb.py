@@ -193,3 +193,21 @@ def test_missing_tables_in_the_source_are_empty(tmp_path, inventory_engine, caps
 
     assert len(rows(inventory_engine, SupplierRow)) == 1
     assert "Incidencias: 0 copiados, 0 ya estaban; 0 en la base." in capsys.readouterr().out
+
+
+def test_links_existing_inventory_entries_to_the_copied_suppliers(tmp_path, inventory_engine, capsys):
+    from app.domains.inventory.models import Ingredient, IngredientEntry
+
+    with Session(inventory_engine) as session:
+        session.add(Ingredient(name="Falda", sku="BRS-1", unit="kg", category="meat", country="CO"))
+        session.flush()
+        for name in ("carnes del valle", "Proveedor de paso"):
+            session.add(IngredientEntry(ingredient_id=1, quantity=1, supplier_name=name, location_id=1, user_uuid="u"))
+        session.commit()
+
+    assert main(["--from", str(write_source(tmp_path))], engine=inventory_engine) == 0
+
+    with Session(inventory_engine) as session:
+        linked = [entry.supplier_id for entry in session.exec(select(IngredientEntry).order_by(IngredientEntry.id))]
+    assert linked == [1, None]
+    assert "Entradas del inventario unidas a su proveedor: 1." in capsys.readouterr().out

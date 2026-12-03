@@ -28,7 +28,11 @@ class SuppliersUnavailable(Exception):
 def unavailable_response(error: SuppliersUnavailable) -> ApiError:
     """Registra el fallo (pidiendo la migración si falta la tabla) y devuelve el 503 para el cliente."""
     if error.missing_table:
-        logger.error(f"No se pudo usar el directorio de proveedores: faltan sus tablas. Ejecuta {MIGRATION} en Supabase.")
+        logger.error(
+            f"No se pudo usar el directorio de proveedores: faltan sus tablas. Ejecuta {MIGRATION} en Supabase."
+        )
     else:
         logger.error(f"No se pudo usar el directorio de proveedores: {error.reason}")
-    return ApiError(503, "suppliers_unavailable", "No se pudo cargar el directorio de proveedores. Vuelve a intentarlo.")
+    return ApiError(
+        503, "suppliers_unavailable", "No se pudo cargar el directorio de proveedores. Vuelve a intentarlo."
+    )

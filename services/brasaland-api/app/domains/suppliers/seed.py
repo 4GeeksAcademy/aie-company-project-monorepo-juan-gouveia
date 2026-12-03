@@ -221,7 +221,9 @@ def main(engine=None) -> int:
             "Puede que se haya cargado una parte; al ejecutarlo de nuevo no se duplica nada."
         )
         return 1
-    print(f"Seeder completado: {result.inserted} proveedores insertados, {result.skipped} ya existían. Total en la base: {total}.")
+    print(
+        f"Seeder completado: {result.inserted} proveedores insertados, {result.skipped} ya existían. Total en la base: {total}."
+    )
     return 0
 
 

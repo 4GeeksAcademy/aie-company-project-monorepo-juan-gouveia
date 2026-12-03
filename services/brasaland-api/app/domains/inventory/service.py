@@ -24,7 +24,7 @@
 Las funciones devuelven schemas de `schemas.py`, nunca objetos ORM.
 """
 
-from sqlmodel import Float, Session, String, cast, col, func, literal, null, or_, select, union_all
+from sqlmodel import Float, Integer, Session, String, cast, col, func, literal, null, or_, select, union_all
 
 from app.core.errors import ApiError
 from app.domains.inventory.cache import invalidate_inventory
@@ -47,6 +47,7 @@ from app.domains.inventory.schemas import (
 from app.domains.inventory.thresholds import configured_minimums, delete_minimum, minimum_for, save_minimum
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
+from app.domains.suppliers.links import supplier_id_for
 
 # Decimales con los que se compara y se muestra el stock: evita que la suma de floats
 # (p. ej. 0.1 + 0.2) rechace una salida que deja el stock exactamente a 0.
@@ -300,6 +301,7 @@ def _to_entry_read(entry: IngredientEntry, ingredient: Ingredient) -> Ingredient
         ingredient_id=entry.ingredient_id,
         quantity=entry.quantity,
         supplier_name=entry.supplier_name,
+        supplier_id=entry.supplier_id,
         unit_cost=entry.unit_cost,
         location_id=entry.location_id,
         created_at=entry.created_at,
@@ -361,7 +363,11 @@ def create_entry(session: Session, data: IngredientEntryCreate, user_uuid: str) 
     """Registra una entrega de proveedor: suma stock. `user_uuid` es el del usuario autenticado."""
     ingredient = _existing_ingredient(session, data.ingredient_id)
     _check_location(session, ingredient, data.location_id)
-    entry = IngredientEntry(**data.model_dump(), user_uuid=user_uuid)
+    # Une la entrada al directorio de proveedores (PR 6): el cliente envía el nombre (campo del briefing)
+    # y la API guarda también su ID, para el historial de compras por proveedor.
+    entry = IngredientEntry(
+        **data.model_dump(), supplier_id=supplier_id_for(session, data.supplier_name), user_uuid=user_uuid
+    )
     session.add(entry)
     session.commit()
     invalidate_inventory()
@@ -415,6 +421,7 @@ def _orders_union(filters: OrderFilters):
                     literal(OrderType.INBOUND.value).label("kind"),
                     *_order_columns(IngredientEntry),
                     col(IngredientEntry.supplier_name).label("supplier_name"),
+                    col(IngredientEntry.supplier_id).label("supplier_id"),
                     col(IngredientEntry.unit_cost).label("unit_cost"),
                     cast(null(), String).label("reason"),
                     cast(null(), String).label("waste_reason"),
@@ -430,6 +437,7 @@ def _orders_union(filters: OrderFilters):
                     literal(OrderType.OUTBOUND.value).label("kind"),
                     *_order_columns(IngredientExit),
                     cast(null(), String).label("supplier_name"),
+                    cast(null(), Integer).label("supplier_id"),
                     cast(null(), Float).label("unit_cost"),
                     col(IngredientExit.reason).label("reason"),
                     col(IngredientExit.waste_reason).label("waste_reason"),
@@ -515,7 +523,7 @@ def list_orders(
             del fields["reason"], fields["waste_reason"]
             inbound.append(IngredientEntryRead(**fields))
         else:
-            del fields["supplier_name"], fields["unit_cost"]
+            del fields["supplier_name"], fields["supplier_id"], fields["unit_cost"]
             outbound.append(IngredientExitRead(**fields))
     return OrdersRead(inbound=inbound, outbound=outbound)
 

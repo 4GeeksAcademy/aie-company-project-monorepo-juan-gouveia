@@ -94,9 +94,10 @@ def test_the_app_still_has_the_audited_operations(api):
     # 35 de la auditoría + POST /telemetry/events, GET /api/v1/locations, las tres de /reporting y las dos
     # de la cola de tareas: POST /telemetry/report (sustituye al GET) y GET /tasks/{task_id}, y
     # GET /api/v1/inventory/price-alerts (alertas de precio, A1), y PUT y DELETE de
-    # /api/v1/inventory/products/{id}/minimums/{location_id} (mínimos por local, M1 y M2) (sección 11).
+    # /api/v1/inventory/products/{id}/minimums/{location_id} (mínimos por local, M1 y M2), y
+    # GET /api/v1/suppliers/{id}/rate-history y GET /api/v1/suppliers/purchases (PR 6, S7 y S8) (sección 11).
     operations, _ = openapi_operations(api)
-    assert len(operations) == 45
+    assert len(operations) == 47
 
 
 def test_every_json_response_is_a_named_model_except_the_named_exceptions(api):

@@ -14,6 +14,8 @@ Hasta el PR 6, el directorio de proveedores y el gestor de incidencias guardaban
   con código 1.
 - **Empieza el historial de tarifas:** por cada proveedor copiado, una fila con su tarifa vigente y la
   fecha de su última actualización. TinyDB no guardaba las anteriores.
+- **Une las entradas del inventario con el directorio** (decisión 4): pone `supplier_id` a las entradas
+  que no lo tienen y cuyo `supplier_name` está en el directorio (`suppliers/links.py`).
 - **No modifica el JSON.** Comprobados los totales, se mueve a `storage/backups/` a mano.
 
 Lee el JSON con `json`, sin TinyDB: la API ya no lo usa para datos de negocio. Usuarios y perfiles
@@ -35,6 +37,7 @@ from app.core.database import get_engine
 from app.domains.incidents.database import INCIDENTS_TABLE, SEED_LOG_TABLE, IncidentRow, IncidentSeedLogRow
 from app.domains.incidents.models import Incident
 from app.domains.suppliers.database import SUPPLIERS_TABLE, SupplierRateRow, SupplierRow
+from app.domains.suppliers.links import link_entries
 from app.domains.suppliers.models import Supplier
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]
@@ -57,6 +60,7 @@ class CopyResult:
     suppliers: TableResult
     incidents: TableResult
     seed_log: TableResult
+    linked_entries: int = 0
 
 
 def _error(message: str) -> None:
@@ -203,6 +207,7 @@ def copy(tables: dict[str, dict[str, dict]], session: Session) -> CopyResult:
     session.flush()
 
     _reset_sequences(session)
+    result.linked_entries = link_entries(session)
     result.suppliers.total_in_db = _count(session, SupplierRow)
     result.incidents.total_in_db = _count(session, IncidentRow)
     result.seed_log.total_in_db = _count(session, IncidentSeedLogRow)
@@ -217,6 +222,7 @@ def _report(result: CopyResult) -> None:
         ("Log del seed de incidencias", result.seed_log),
     ):
         print(f"{label}: {table.copied} copiados, {table.existing} ya estaban; {table.total_in_db} en la base.")
+    print(f"Entradas del inventario unidas a su proveedor: {result.linked_entries}.")
 
 
 def main(argv: list[str] | None = None, engine=None) -> int:

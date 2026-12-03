@@ -7,14 +7,30 @@ Si la base no responde (o falta la migración 009), responden 503 `suppliers_una
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
+from typing import TypeVar
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.exc import SQLAlchemyError
+from sqlmodel import Session
 
+from app.core.database import get_db
 from app.core.errors import ApiError
-from app.domains.suppliers.dependencies import get_repository
+from app.domains.suppliers.dependencies import get_recorder_id, get_repository
 from app.domains.suppliers.exceptions import DuplicateSupplierError, SuppliersUnavailable, unavailable_response
-from app.domains.suppliers.models import Category, Country, RateUpdate, StatusUpdate, Supplier, SupplierCreate
+from app.domains.suppliers.models import (
+    Category,
+    Country,
+    RateChange,
+    RateUpdate,
+    StatusUpdate,
+    Supplier,
+    SupplierCreate,
+)
+from app.domains.suppliers.purchases import InvalidPeriod, PurchasesSummary, period, purchases
 from app.domains.suppliers.repository import SupplierRepository
+
+T = TypeVar("T")
 
 router = APIRouter(prefix="/suppliers", tags=["suppliers"])
 
@@ -39,10 +55,11 @@ def not_found(supplier_id: int) -> ApiError:
     return ApiError(404, "supplier_not_found", f"No existe ningún proveedor con el ID {supplier_id}.")
 
 
-def found(supplier: Supplier | None, supplier_id: int) -> Supplier:
-    if supplier is None:
+def found(result: T | None, supplier_id: int) -> T:
+    """El resultado, o 404 si el proveedor no existe (None)."""
+    if result is None:
         raise not_found(supplier_id)
-    return supplier
+    return result
 
 
 @router.post(
@@ -56,15 +73,19 @@ def found(supplier: Supplier | None, supplier_id: int) -> Supplier:
     },
 )
 def create_supplier(
-    data: SupplierCreate, repository: SupplierRepository = Depends(get_repository)
+    data: SupplierCreate,
+    repository: SupplierRepository = Depends(get_repository),
+    recorded_by: str | None = Depends(get_recorder_id),
 ) -> Supplier:
-    """Registra un proveedor nuevo y lo devuelve con su ID asignado por la base."""
+    """Registra un proveedor nuevo y lo devuelve con su ID asignado por la base. Su tarifa inicial abre el historial."""
     try:
         with database_errors():
-            return repository.create(data)
+            return repository.create(data, recorded_by=recorded_by)
     except DuplicateSupplierError as error:
         raise ApiError(
-            409, "duplicate_supplier", f"Ya existe un proveedor llamado «{error.name}». Actualízalo en lugar de crearlo."
+            409,
+            "duplicate_supplier",
+            f"Ya existe un proveedor llamado «{error.name}». Actualízalo en lugar de crearlo.",
         ) from None
 
 
@@ -79,6 +100,34 @@ def list_suppliers(
         return repository.list(country=country, category=category)
 
 
+# Antes de /{supplier_id}, para que "purchases" no se interprete como un ID.
+@router.get(
+    "/purchases",
+    response_model=PurchasesSummary,
+    responses={422: {"description": "Período no válido (`invalid_period` o `invalid_request`)"}, **UNAVAILABLE},
+)
+def supplier_purchases(
+    start: date | None = Query(None, description="Primer día (UTC), incluido; por defecto, 30 días antes de `end`"),
+    end: date | None = Query(None, description="Último día (UTC), incluido; por defecto, hoy"),
+    supplier_id: int | None = Query(None, description="Solo este proveedor del directorio"),
+    session: Session = Depends(get_db),
+) -> PurchasesSummary:
+    """Compras consolidadas por proveedor en el período (entradas del inventario), con el gasto por moneda.
+
+    Sin conversión entre COP y USD. Las entradas sin coste se cuentan, pero no suman gasto; las que no
+    están unidas al directorio salen con el nombre registrado y `supplier_id` null.
+    """
+    try:
+        first, last = period(start, end)
+    except InvalidPeriod as error:
+        raise ApiError(422, "invalid_period", str(error)) from None
+    with database_errors():
+        try:
+            return purchases(session, first, last, supplier_id)
+        except SQLAlchemyError as error:
+            raise SuppliersUnavailable(error) from error
+
+
 @router.get("/{supplier_id}", response_model=Supplier, responses=ERROR_RESPONSES)
 def get_supplier(supplier_id: int, repository: SupplierRepository = Depends(get_repository)) -> Supplier:
     """Detalle de un proveedor."""
@@ -88,11 +137,24 @@ def get_supplier(supplier_id: int, repository: SupplierRepository = Depends(get_
 
 @router.patch("/{supplier_id}/rate", response_model=Supplier, responses=ERROR_RESPONSES)
 def update_rate(
-    supplier_id: int, data: RateUpdate, repository: SupplierRepository = Depends(get_repository)
+    supplier_id: int,
+    data: RateUpdate,
+    repository: SupplierRepository = Depends(get_repository),
+    recorded_by: str | None = Depends(get_recorder_id),
 ) -> Supplier:
-    """Actualiza la tarifa y registra en `updated_at` el timestamp exacto del cambio."""
+    """Actualiza la tarifa, registra en `updated_at` el timestamp exacto del cambio y lo añade al historial."""
     with database_errors():
-        return found(repository.update_rate(supplier_id, data.rate_per_unit), supplier_id)
+        return found(repository.update_rate(supplier_id, data.rate_per_unit, recorded_by=recorded_by), supplier_id)
+
+
+@router.get("/{supplier_id}/rate-history", response_model=list[RateChange], responses=ERROR_RESPONSES)
+def rate_history(supplier_id: int, repository: SupplierRepository = Depends(get_repository)) -> list[RateChange]:
+    """Historial de tarifas del proveedor, de la más reciente a la más antigua.
+
+    Empieza con la copia desde TinyDB (la tarifa vigente entonces) o con el alta; TinyDB no guardaba las anteriores.
+    """
+    with database_errors():
+        return found(repository.rate_history(supplier_id), supplier_id)
 
 
 @router.patch("/{supplier_id}/status", response_model=Supplier, responses=ERROR_RESPONSES)
