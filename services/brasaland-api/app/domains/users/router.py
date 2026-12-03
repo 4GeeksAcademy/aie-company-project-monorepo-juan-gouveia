@@ -35,6 +35,7 @@ from app.domains.users.models import (
     User,
     UserCreate,
     UserCreated,
+    UserListItem,
     UserPublic,
     UserUpdate,
 )
@@ -124,12 +125,18 @@ def register_user(
 
 @router.get(
     "",
-    response_model=list[UserPublic],
+    response_model=list[UserListItem],
     responses={**UNAUTHORIZED, 403: {"description": "Solo administradores (`forbidden`)"}},
 )
-def list_users(_admin: User = Depends(require_admin), store: AuthStore = Depends(get_auth_store)) -> list[UserPublic]:
-    """Lista todos los usuarios. Solo administradores: incluye los emails de todas las cuentas."""
-    return [user.to_public() for user in service.list_users(store)]
+def list_users(
+    _admin: User = Depends(require_admin), store: AuthStore = Depends(get_auth_store)
+) -> list[UserListItem]:
+    """Lista todos los usuarios con el nombre de su perfil. Solo administradores: incluye los emails de
+    todas las cuentas. Las pendientes de aprobación llevan `pending_approval: true` (PR 7b)."""
+    return [
+        UserListItem(**user.to_public().model_dump(), name=profile_name(store, user.id))
+        for user in service.list_users(store)
+    ]
 
 
 @router.get("/{user_id}", response_model=UserPublic, responses={**UNAUTHORIZED, **FORBIDDEN, **NOT_FOUND})

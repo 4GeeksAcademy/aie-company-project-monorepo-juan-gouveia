@@ -102,6 +102,16 @@ def test_admin_lists_all_users_without_hashes(api, make_user):
     assert all("hashed_password" not in user for user in response.json())
 
 
+def test_list_item_is_the_public_account_plus_the_profile_name(api, make_user):
+    make_user("ana@brasaland.com", name="Ana")
+    _, admin_headers = make_user("admin@brasaland.com", role=Role.ADMIN)
+
+    (ana, _) = api.get(USERS, headers=admin_headers).json()
+
+    assert set(ana) == {"id", "email", "is_active", "role", "location_id", "pending_approval", "created_at", "name"}
+    assert ana["name"] == "Ana"
+
+
 @pytest.mark.parametrize("role", [Role.USER, Role.MANAGER])
 def test_non_admin_cannot_list_users(api, make_user, role):
     _, headers = make_user(role=role)

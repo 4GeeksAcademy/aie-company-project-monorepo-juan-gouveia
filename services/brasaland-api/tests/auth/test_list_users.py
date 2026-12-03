@@ -27,3 +27,14 @@ def test_lst_x1_non_admin_is_forbidden(role, user_factory):
 
     with raises_api_error(403, "forbidden"):
         require_admin(user)
+
+
+def test_lst_f2_each_account_carries_its_profile_name_and_pending_flag(auth_store, admin_user, user_factory, pending_user):
+    named = user_factory("ana@brasaland.com", name="Ana Gómez")
+
+    users = {user.id: user for user in list_users(_admin=require_admin(admin_user), store=auth_store)}
+
+    # PR 7b: la pantalla /cuentas muestra el nombre sin pedir cada perfil.
+    assert users[named.id].name == "Ana Gómez"
+    assert users[admin_user.id].name is None
+    assert (users[pending_user.id].name, users[pending_user.id].pending_approval) == ("Nora Ruiz", True)

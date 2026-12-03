@@ -125,6 +125,16 @@ class UserPublic(BaseModel):
     created_at: datetime
 
 
+class UserListItem(UserPublic):
+    """Una cuenta en `GET /users` (solo admin): `UserPublic` con el nombre de su perfil.
+
+    La pantalla `/cuentas` (PR 7b, D5) muestra el nombre de cada cuenta; sin él tendría que pedir el perfil
+    de cada una por separado.
+    """
+
+    name: str | None = Field(default=None, description="Nombre del perfil; null si no lo tiene")
+
+
 class User(UserPublic):
     """Usuario guardado en TinyDB. Solo lo usan el repositorio, los servicios y la autenticación."""
 
