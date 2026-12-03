@@ -9,12 +9,14 @@ from app.core.config import get_settings
 from app.core.database import get_engine, init_db
 from app.core.email import EmailMessage, get_email_sender
 from app.core.security import create_access_token
+from app.domains.incidents.database import INCIDENTS_METADATA
 from app.domains.incidents.dependencies import get_incident_repository, get_repository
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.repository import LastAnalysisRepository
 from app.domains.inventory.cache import invalidate_inventory
 from app.domains.inventory.thresholds import THRESHOLDS_METADATA
 from app.domains.locations.service import locations_cache
+from app.domains.suppliers.database import SUPPLIERS_METADATA
 from app.domains.suppliers.dependencies import get_repository as get_supplier_repository
 from app.domains.suppliers.repository import SupplierRepository
 from app.domains.tasks.dependencies import get_task_queue
@@ -123,6 +125,9 @@ def inventory_engine(tmp_path):
     seed_locations(engine)
     # Y `stock_thresholds`, la 008 (mínimos por local; init_db tampoco la conoce).
     THRESHOLDS_METADATA.create_all(engine)
+    # Y las de proveedores e incidencias, la 009 (PR 6).
+    SUPPLIERS_METADATA.create_all(engine)
+    INCIDENTS_METADATA.create_all(engine)
     # Y las tablas de `reporting`, la 005: aquí, las mismas que define data/pipelines.
     reporting_metadata.create_all(engine)
     # Cada prueba tiene su propia base: las cachés en memoria del proceso (inventario, locales y reporte
