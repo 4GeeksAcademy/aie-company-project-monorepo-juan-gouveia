@@ -7,14 +7,10 @@ Si la base no responde (o falta la migración 009), responden 503 `suppliers_una
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
 from typing import TypeVar
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.exc import SQLAlchemyError
-from sqlmodel import Session
 
-from app.core.database import get_db
 from app.core.errors import ApiError
 from app.domains.suppliers.dependencies import get_recorder_id, get_repository
 from app.domains.suppliers.exceptions import DuplicateSupplierError, SuppliersUnavailable, unavailable_response
@@ -27,7 +23,6 @@ from app.domains.suppliers.models import (
     Supplier,
     SupplierCreate,
 )
-from app.domains.suppliers.purchases import InvalidPeriod, PurchasesSummary, period, purchases
 from app.domains.suppliers.repository import SupplierRepository
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
@@ -100,34 +95,6 @@ def list_suppliers(
     """Lista los proveedores. Sin parámetros devuelve todos; los filtros se pueden combinar."""
     with database_errors():
         return repository.list(country=country, category=category)
-
-
-# Antes de /{supplier_id}, para que "purchases" no se interprete como un ID.
-@router.get(
-    "/purchases",
-    response_model=PurchasesSummary,
-    responses={422: {"description": "Período no válido (`invalid_period` o `invalid_request`)"}, **UNAVAILABLE},
-)
-def supplier_purchases(
-    start: date | None = Query(None, description="Primer día (UTC), incluido; por defecto, 30 días antes de `end`"),
-    end: date | None = Query(None, description="Último día (UTC), incluido; por defecto, hoy"),
-    supplier_id: int | None = Query(None, description="Solo este proveedor del directorio"),
-    session: Session = Depends(get_db),
-) -> PurchasesSummary:
-    """Compras consolidadas por proveedor en el período (entradas del inventario), con el gasto por moneda.
-
-    Sin conversión entre COP y USD. Las entradas sin coste se cuentan, pero no suman gasto; las que no
-    están unidas al directorio salen con el nombre registrado y `supplier_id` null.
-    """
-    try:
-        first, last = period(start, end)
-    except InvalidPeriod as error:
-        raise ApiError(422, "invalid_period", str(error)) from None
-    with database_errors():
-        try:
-            return purchases(session, first, last, supplier_id)
-        except SQLAlchemyError as error:
-            raise SuppliersUnavailable(error) from error
 
 
 @router.get("/{supplier_id}", response_model=Supplier, responses=ERROR_RESPONSES)

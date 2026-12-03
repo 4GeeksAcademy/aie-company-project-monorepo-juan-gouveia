@@ -2,7 +2,7 @@
 
 - Las entradas guardan el `supplier_id` del proveedor cuyo nombre coincide (sin distinguir mayúsculas).
 - El historial de tarifas: el alta y cada `PATCH /rate`, con quién la registró.
-- `GET /suppliers/purchases`: compras consolidadas por proveedor y moneda en un período.
+- `GET /purchases`: compras consolidadas por proveedor y moneda en un período.
 
 La API siembra los 15 proveedores del briefing al arrancar: «Carnes del Valle S.A.S.» es el 1 (Colombia,
 carne) y «Miami Meat Distributors LLC» el 9 (USA, carne).
@@ -13,14 +13,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlmodel import Session, select
 
+from app.domains.inventory.links import link_entries
 from app.domains.inventory.models import IngredientEntry
 from app.domains.suppliers.database import SupplierRateRow
-from app.domains.suppliers.links import link_entries
 from app.domains.users.models import Role
 from tests.inventory.helpers import entry_data, ingredient_data
 
 INVENTORY = "/api/v1/inventory"
 SUPPLIERS = "/api/v1/suppliers"
+PURCHASES = "/api/v1/purchases"
 CARNES = "Carnes del Valle S.A.S."
 MIAMI = "Miami Meat Distributors LLC"
 
@@ -155,7 +156,7 @@ def test_purchases_group_spend_by_supplier_and_currency(api, headers, products):
     add_entry(api, headers, supplier_name="Proveedor de paso", quantity=2.0, unit_cost=25000.0)
     add_entry(api, headers, ingredient_id=2, location_id=10, supplier_name=MIAMI, quantity=20.0, unit_cost=8.5)
 
-    body = api.get(f"{SUPPLIERS}/purchases", headers=headers).json()
+    body = api.get(PURCHASES, headers=headers).json()
 
     assert body["totals"] == {"COP": 510000.0, "USD": 170.0}
     lines = [
@@ -181,7 +182,7 @@ def test_purchases_count_entries_without_cost_apart(api, headers, products, inve
         session.commit()
     add_entry(api, headers, supplier_name=CARNES, quantity=1.0, unit_cost=30000.0)
 
-    [line] = api.get(f"{SUPPLIERS}/purchases", headers=headers).json()["suppliers"]
+    [line] = api.get(PURCHASES, headers=headers).json()["suppliers"]
 
     assert (line["entries"], line["entries_without_cost"], line["spend"]) == (2, 1, 30000.0)
 
@@ -205,9 +206,9 @@ def test_purchases_filter_by_period_and_supplier(api, headers, products, invento
     add_entry(api, headers, supplier_name=CARNES, quantity=1.0, unit_cost=30000.0)
     add_entry(api, headers, ingredient_id=2, location_id=10, supplier_name=MIAMI, quantity=1.0, unit_cost=8.0)
 
-    default = api.get(f"{SUPPLIERS}/purchases", params={"supplier_id": 1}, headers=headers).json()
+    default = api.get(PURCHASES, params={"supplier_id": 1}, headers=headers).json()
     start = (old - timedelta(days=1)).date().isoformat()
-    wide = api.get(f"{SUPPLIERS}/purchases", params={"supplier_id": 1, "start": start}, headers=headers).json()
+    wide = api.get(PURCHASES, params={"supplier_id": 1, "start": start}, headers=headers).json()
 
     assert [(line["supplier_id"], line["spend"]) for line in default["suppliers"]] == [(1, 30000.0)]
     assert [(line["supplier_id"], line["spend"]) for line in wide["suppliers"]] == [(1, 31000.0)]
@@ -220,18 +221,18 @@ def test_purchases_filter_by_period_and_supplier(api, headers, products, invento
     ids=["start-after-end", "longer-than-366-days"],
 )
 def test_purchases_reject_an_invalid_period(api, headers, params):
-    response = api.get(f"{SUPPLIERS}/purchases", params=params, headers=headers)
+    response = api.get(PURCHASES, params=params, headers=headers)
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_period"
 
 
 def test_purchases_with_no_entries_are_empty_with_both_currencies(api, headers):
-    body = api.get(f"{SUPPLIERS}/purchases", headers=headers).json()
+    body = api.get(PURCHASES, headers=headers).json()
 
     assert body["suppliers"] == []
     assert body["totals"] == {"COP": 0.0, "USD": 0.0}
 
 
 def test_purchases_require_a_token(api):
-    assert api.get(f"{SUPPLIERS}/purchases").status_code == 401
+    assert api.get(PURCHASES).status_code == 401

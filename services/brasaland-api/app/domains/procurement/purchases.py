@@ -1,4 +1,4 @@
-"""Compras consolidadas por proveedor (PR 6, decisión 4): `GET /suppliers/purchases`.
+"""Compras consolidadas por proveedor (PR 6, decisión 4): `GET /purchases`.
 
 Responde a lo que pide Compras en CONTEXT ("visibilidad consolidada de compras para facilitar
 negociaciones centralizadas en ambos mercados"): cuánto se compró a cada proveedor en un período, con
@@ -13,28 +13,40 @@ las entradas del inventario.
   `supplier_id` es NULL: salen en su propia fila, con el nombre tal como se registró, para que se vean.
 - **Período:** de `start` a `end`, los dos incluidos, por fecha UTC de la entrada. Por defecto, los
   últimos 30 días. Como máximo, 366.
+
+No lee tablas de otros dominios: las entradas llegan de `inventory.service.spend_by_supplier` y los
+nombres del directorio, de `suppliers.service.supplier_names`.
 """
 
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session
 
-from app.domains.inventory.models import Ingredient, IngredientEntry
-from app.domains.suppliers.database import SupplierRow
-from app.domains.suppliers.models import Currency
+from app.domains.inventory.service import spend_by_supplier
+from app.domains.suppliers.service import supplier_names
 
 DEFAULT_DAYS = 30
 MAX_DAYS = 366
-# Moneda de cada mercado del inventario (país del ingrediente).
-CURRENCY_BY_MARKET = {"CO": Currency.COP, "US": Currency.USD}
+
+
+class PurchaseCurrency(StrEnum):
+    """Las monedas de los dos mercados, con los mismos valores que el directorio de proveedores."""
+
+    COP = "COP"
+    USD = "USD"
+
+
+# Moneda de cada mercado del inventario (país del ingrediente: "CO" o "US").
+CURRENCY_BY_MARKET = {"CO": PurchaseCurrency.COP, "US": PurchaseCurrency.USD}
 
 
 class PurchaseLine(BaseModel):
     supplier_id: int | None = Field(description="Proveedor del directorio; null si la entrada no está unida a él")
     supplier_name: str = Field(description="Nombre del directorio o, sin proveedor, el registrado en la entrada")
-    currency: Currency = Field(description="Moneda del gasto (la del país del ingrediente)")
+    currency: PurchaseCurrency = Field(description="Moneda del gasto (la del país del ingrediente)")
     entries: int = Field(description="Entradas del período")
     entries_without_cost: int = Field(description="Entradas sin coste por unidad (anteriores a B5): no suman gasto")
     spend: float = Field(description="Gasto del período: suma de cantidad × coste por unidad, en `currency`")
@@ -44,7 +56,7 @@ class PurchaseLine(BaseModel):
 class PurchasesSummary(BaseModel):
     start: date = Field(description="Primer día del período (UTC), incluido")
     end: date = Field(description="Último día del período (UTC), incluido")
-    totals: dict[Currency, float] = Field(description="Gasto total por moneda; las dos monedas siempre presentes")
+    totals: dict[PurchaseCurrency, float] = Field(description="Gasto total por moneda; las dos monedas siempre presentes")
     suppliers: list[PurchaseLine] = Field(description="Por moneda y de mayor a menor gasto")
 
 
@@ -63,50 +75,26 @@ def period(start: date | None, end: date | None, today: date | None = None) -> t
     return start, end
 
 
-def as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-
-
 def purchases(session: Session, start: date, end: date, supplier_id: int | None = None) -> PurchasesSummary:
-    """El resumen del período, en una consulta agrupada por proveedor, nombre y mercado."""
+    """El resumen del período: las entradas agrupadas por `inventory`, con el nombre del directorio."""
     since = datetime.combine(start, time.min, tzinfo=UTC)
     until = datetime.combine(end + timedelta(days=1), time.min, tzinfo=UTC)
-    cost = col(IngredientEntry.quantity) * col(IngredientEntry.unit_cost)
-    statement = (
-        select(
-            col(IngredientEntry.supplier_id),
-            col(SupplierRow.name),
-            col(IngredientEntry.supplier_name),
-            col(Ingredient.country),
-            func.count(),
-            func.count(col(IngredientEntry.unit_cost)),
-            func.coalesce(func.sum(cost), 0.0),
-            func.max(col(IngredientEntry.created_at)),
-        )
-        .join(Ingredient, col(IngredientEntry.ingredient_id) == col(Ingredient.id))
-        .outerjoin(SupplierRow, col(IngredientEntry.supplier_id) == col(SupplierRow.id))
-        .where(col(IngredientEntry.created_at) >= since, col(IngredientEntry.created_at) < until)
-        .group_by(
-            col(IngredientEntry.supplier_id),
-            col(SupplierRow.name),
-            col(IngredientEntry.supplier_name),
-            col(Ingredient.country),
-        )
-    )
-    if supplier_id is not None:
-        statement = statement.where(col(IngredientEntry.supplier_id) == supplier_id)
+    rows = spend_by_supplier(session, since, until, supplier_id)
+    names = supplier_names(session, (row.supplier_id for row in rows if row.supplier_id is not None))
 
     # Una entrada unida a un proveedor puede llevar su nombre con otras mayúsculas: se juntan por ID.
     lines: dict[tuple, dict] = defaultdict(lambda: {"entries": 0, "with_cost": 0, "spend": 0.0, "last": None})
-    for linked_id, directory_name, entry_name, market, entries, with_cost, spend, last in session.exec(statement).all():
-        currency = CURRENCY_BY_MARKET[market]
-        key = (linked_id, linked_id is None and entry_name.strip(), currency)
+    for row in rows:
+        currency = CURRENCY_BY_MARKET[row.country]
+        key = (row.supplier_id, row.supplier_id is None and row.supplier_name, currency)
         line = lines[key]
-        line["name"] = directory_name or entry_name.strip()
-        line["entries"] += entries
-        line["with_cost"] += with_cost
-        line["spend"] += float(spend)
-        line["last"] = max(filter(None, (line["last"], as_utc(last))))
+        line["name"] = (
+            names.get(row.supplier_id, row.supplier_name) if row.supplier_id is not None else row.supplier_name
+        )
+        line["entries"] += row.entries
+        line["with_cost"] += row.entries_with_cost
+        line["spend"] += row.spend
+        line["last"] = max(filter(None, (line["last"], row.last_entry_at)))
 
     suppliers = [
         PurchaseLine(
@@ -121,7 +109,7 @@ def purchases(session: Session, start: date, end: date, supplier_id: int | None 
         for (linked_id, _, currency), line in lines.items()
     ]
     suppliers.sort(key=lambda line: (line.currency.value, -line.spend, line.supplier_name))
-    totals = {currency: 0.0 for currency in Currency}
+    totals = {currency: 0.0 for currency in PurchaseCurrency}
     for line in suppliers:
         totals[line.currency] = round(totals[line.currency] + line.spend, 2)
     return PurchasesSummary(start=start, end=end, totals=totals, suppliers=suppliers)

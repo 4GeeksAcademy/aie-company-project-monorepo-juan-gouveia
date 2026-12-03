@@ -15,7 +15,7 @@ Hasta el PR 6, el directorio de proveedores y el gestor de incidencias guardaban
 - **Empieza el historial de tarifas:** por cada proveedor copiado, una fila con su tarifa vigente y la
   fecha de su última actualización. TinyDB no guardaba las anteriores.
 - **Une las entradas del inventario con el directorio** (decisión 4): pone `supplier_id` a las entradas
-  que no lo tienen y cuyo `supplier_name` está en el directorio (`suppliers/links.py`).
+  que no lo tienen y cuyo `supplier_name` está en el directorio (`inventory/links.py`).
 - **No modifica el JSON.** Comprobados los totales, se mueve a `storage/backups/` a mano.
 
 Lee el JSON con `json`, sin TinyDB: la API ya no lo usa para datos de negocio. Usuarios y perfiles
@@ -36,8 +36,8 @@ from app.core.config import ConfigError
 from app.core.database import get_engine
 from app.domains.incidents.database import INCIDENTS_TABLE, SEED_LOG_TABLE, IncidentRow, IncidentSeedLogRow
 from app.domains.incidents.models import Incident
+from app.domains.inventory.links import link_entries
 from app.domains.suppliers.database import SUPPLIERS_TABLE, SupplierRateRow, SupplierRow
-from app.domains.suppliers.links import link_entries
 from app.domains.suppliers.models import Supplier
 
 SERVICE_ROOT = Path(__file__).resolve().parents[2]

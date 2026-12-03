@@ -19,6 +19,7 @@ from app.domains.incidents.manager_router import router as incident_manager_rout
 from app.domains.incidents.router import router as incidents_router
 from app.domains.inventory.router import router as inventory_router
 from app.domains.locations.router import router as locations_router
+from app.domains.procurement.router import router as procurement_router
 from app.domains.profiles.router import router as profiles_router
 from app.domains.suppliers.exceptions import SuppliersUnavailable
 from app.domains.suppliers.repository import SupplierRepository
@@ -83,6 +84,8 @@ app.include_router(incidents_router, prefix=API_PREFIX, dependencies=PROTECTED)
 # Gestor de incidencias centralizado: mismo prefijo /incidents que el analizador del CSV.
 app.include_router(incident_manager_router, prefix=API_PREFIX, dependencies=PROTECTED)
 app.include_router(suppliers_router, prefix=API_PREFIX, dependencies=PROTECTED)
+# Compras (PR 6): compras consolidadas por proveedor, a partir de las entradas del inventario.
+app.include_router(procurement_router, prefix=API_PREFIX, dependencies=PROTECTED)
 # Inventario (Hito 5): APIRouter con prefijo /inventory, datos en Supabase. Todas sus rutas exigen token.
 app.include_router(inventory_router, prefix=API_PREFIX, dependencies=PROTECTED)
 # Catálogo de los 14 locales (tabla `locations`, migración 004): solo lectura y con token.

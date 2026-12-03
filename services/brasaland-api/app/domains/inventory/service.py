@@ -20,9 +20,14 @@
   se usa lo que exporta `sqlmodel` (`select`, `func`, `col`, `union_all`…).
 - **Caché:** cada escritura confirmada limpia la caché de lecturas del inventario (`cache.py`) justo
   después del `commit`; una escritura rechazada no la toca, porque no cambió nada.
+- **Proveedores (PR 6):** cada entrada guarda el `supplier_id` que resuelve `suppliers.service` por el
+  nombre (`links.py` rellena las anteriores). `spend_by_supplier` agrupa las entradas para `procurement`.
+  Es lo único que estos dominios se piden entre sí (reglas 2 y 4 de la propuesta, sección 2.5).
 
 Las funciones devuelven schemas de `schemas.py`, nunca objetos ORM.
 """
+
+from datetime import datetime
 
 from sqlmodel import Float, Integer, Session, String, cast, col, func, literal, null, or_, select, union_all
 
@@ -42,12 +47,13 @@ from app.domains.inventory.schemas import (
     OrderFilters,
     OrdersRead,
     OrderType,
+    SupplierSpend,
     fold_text,
 )
 from app.domains.inventory.thresholds import configured_minimums, delete_minimum, minimum_for, save_minimum
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
-from app.domains.suppliers.links import supplier_id_for
+from app.domains.suppliers.service import supplier_id_for
 
 # Decimales con los que se compara y se muestra el stock: evita que la suma de floats
 # (p. ej. 0.1 + 0.2) rechace una salida que deja el stock exactamente a 0.
@@ -532,3 +538,43 @@ def count_orders(session: Session, filters: OrderFilters | None = None) -> int:
     """Órdenes (entradas más salidas) que cumplen los filtros: una consulta."""
     orders = _orders_union(filters or OrderFilters())
     return session.exec(select(func.count()).select_from(orders)).one()
+
+
+def spend_by_supplier(
+    session: Session, since: datetime, until: datetime, supplier_id: int | None = None
+) -> list[SupplierSpend]:
+    """Entradas de `since` (incluido) a `until` (excluido) agrupadas por proveedor y país del ingrediente.
+
+    Lo pide `procurement` para las compras consolidadas (PR 6): una consulta agrupada. El gasto es la
+    suma de `quantity × unit_cost`; las entradas sin coste cuentan, pero no suman. Con `supplier_id`,
+    solo las unidas a ese proveedor.
+    """
+    name = func.trim(col(IngredientEntry.supplier_name))
+    statement = (
+        select(
+            col(IngredientEntry.supplier_id),
+            name,
+            col(Ingredient.country),
+            func.count(),
+            func.count(col(IngredientEntry.unit_cost)),
+            func.coalesce(func.sum(col(IngredientEntry.quantity) * col(IngredientEntry.unit_cost)), 0.0),
+            func.max(col(IngredientEntry.created_at)),
+        )
+        .join(Ingredient, col(IngredientEntry.ingredient_id) == col(Ingredient.id))
+        .where(col(IngredientEntry.created_at) >= since, col(IngredientEntry.created_at) < until)
+        .group_by(col(IngredientEntry.supplier_id), name, col(Ingredient.country))
+    )
+    if supplier_id is not None:
+        statement = statement.where(col(IngredientEntry.supplier_id) == supplier_id)
+    return [
+        SupplierSpend(
+            supplier_id=linked_id,
+            supplier_name=entry_name,
+            country=country,
+            entries=entries,
+            entries_with_cost=with_cost,
+            spend=float(spend),
+            last_entry_at=last,
+        )
+        for linked_id, entry_name, country, entries, with_cost, spend, last in session.exec(statement).all()
+    ]

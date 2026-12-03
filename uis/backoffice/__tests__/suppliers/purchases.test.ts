@@ -51,13 +51,13 @@ describe("rutas del intermediario", () => {
   it("pide las compras de los últimos días en UTC, incluido hoy", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-12-03T23:30:00Z"));
     await getPurchases(30);
-    expect(lastUrl()).toBe("/api/suppliers/purchases?start=2026-11-04&end=2026-12-03");
+    expect(lastUrl()).toBe("/api/purchases?start=2026-11-04&end=2026-12-03");
   });
 
   it("acota las compras a un proveedor", async () => {
     jest.useFakeTimers().setSystemTime(new Date("2026-12-03T08:00:00Z"));
     await getPurchases(90, 4);
-    expect(lastUrl()).toBe("/api/suppliers/purchases?start=2026-09-05&end=2026-12-03&supplier_id=4");
+    expect(lastUrl()).toBe("/api/purchases?start=2026-09-05&end=2026-12-03&supplier_id=4");
   });
 });
 

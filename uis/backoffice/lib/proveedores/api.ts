@@ -21,6 +21,8 @@ import type {
 // `requestId` de esa llamada. Para la tarifa y el estado, quien llama pasa el proveedor tal como
 // estaba (`previous`): la respuesta solo trae el valor nuevo.
 const SUPPLIERS_PATH = "/suppliers";
+// Compras consolidadas (PR 6): dominio `procurement` de la API, que lee el inventario y el directorio.
+const PURCHASES_PATH = "/purchases";
 
 function emit(requestId: string, eventType: string, properties: Record<string, unknown> | null) {
   try {
@@ -81,7 +83,7 @@ export function getPurchases(days: number, supplierId?: number): Promise<Purchas
   const start = new Date(end.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
   const params = new URLSearchParams({ start: utcDay(start), end: utcDay(end) });
   if (supplierId !== undefined) params.set("supplier_id", String(supplierId));
-  return apiJson(`${SUPPLIERS_PATH}/purchases?${params}`, { fallback: "no se pudieron cargar las compras" });
+  return apiJson(`${PURCHASES_PATH}?${params}`, { fallback: "no se pudieron cargar las compras" });
 }
 
 // "2026-12-03": el día en UTC, que es como la API cuenta el período.

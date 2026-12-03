@@ -41,10 +41,10 @@ from sqlmodel import Session, col, delete, func, select
 from app.core.database import get_engine, init_db
 from app.domains.incidents.database import IncidentRow, IncidentSeedLogRow
 from app.domains.incidents.models import Branch, IncidentCategory, IncidentOrigin, IncidentRecord, IncidentStatus
+from app.domains.inventory.links import link_entries
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
 from app.domains.inventory.seed import find_seed_user_uuid
 from app.domains.suppliers.database import SupplierRow
-from app.domains.suppliers.links import link_entries
 from app.domains.users.database import AuthStore, get_auth_db_path
 
 SKU_PREFIX = "VOL-"

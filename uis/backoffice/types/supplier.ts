@@ -50,7 +50,7 @@ export interface RateChange {
   recorded_by_name: string | null;
 }
 
-// Compras de un proveedor en una moneda (GET /suppliers/purchases, PR 6).
+// Compras de un proveedor en una moneda (GET /purchases, PR 6).
 export interface PurchaseLine {
   // null: entradas cuyo proveedor no está en el directorio (se muestra el nombre registrado).
   supplier_id: number | null;

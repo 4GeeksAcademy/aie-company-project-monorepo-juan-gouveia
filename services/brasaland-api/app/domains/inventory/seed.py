@@ -24,9 +24,9 @@ from sqlmodel import Session, func, select
 
 from app.core.config import ConfigError
 from app.core.database import get_engine, init_db
+from app.domains.inventory.links import link_entries
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
 from app.domains.inventory.schemas import IngredientCreate, IngredientEntryCreate, IngredientExitCreate
-from app.domains.suppliers.links import link_entries
 from app.domains.users.database import AuthStore, get_auth_db_path
 from app.domains.users.models import Role
 

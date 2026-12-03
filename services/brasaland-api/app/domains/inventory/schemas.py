@@ -324,3 +324,24 @@ class OrderFilters(BaseModel):
         """Una clave distinta por combinación; `q` sin mayúsculas ni tildes, porque la búsqueda no las distingue."""
         q = fold_text(self.q) if self.q else ""
         return f"type={self.type or ''}&ingredient_id={self.ingredient_id or ''}&q={q}"
+
+
+class SupplierSpend(BaseModel):
+    """Entradas de un período agrupadas por proveedor y país del ingrediente (PR 6).
+
+    Es lo que `inventory.service.spend_by_supplier` entrega a `procurement` para las compras
+    consolidadas; no sale tal cual de la API.
+    """
+
+    supplier_id: int | None = Field(description="Proveedor del directorio; null si la entrada no está unida a él")
+    supplier_name: str = Field(description="Nombre registrado en las entradas, sin espacios extremos")
+    country: Country = Field(description="País del ingrediente: fija la moneda del gasto")
+    entries: int = Field(description="Entradas del período")
+    entries_with_cost: int = Field(description="De ellas, las que tienen coste por unidad")
+    spend: float = Field(description="Suma de cantidad × coste por unidad, en la moneda del país")
+    last_entry_at: datetime = Field(description="Última entrada del período (UTC)")
+
+    @field_validator("last_entry_at")
+    @classmethod
+    def last_entry_in_utc(cls, value: datetime) -> datetime:
+        return as_utc(value)
