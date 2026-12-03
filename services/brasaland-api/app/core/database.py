@@ -85,3 +85,17 @@ def get_db(engine=Depends(get_engine)) -> Iterator[Session]:
     """
     with Session(engine) as session:
         yield session
+
+
+def describe_database_error(error: Exception, tables: tuple[str, ...]) -> tuple[str, bool]:
+    """Resume un fallo de la base sin el SQL: "Tipo: primera línea", y si falta alguna de `tables`.
+
+    Lo usan los dominios que pasaron de TinyDB a Supabase (PR 6) para registrar el fallo y, si falta la
+    tabla, pedir la migración en el log. El cliente solo recibe un 503 genérico.
+    """
+    driver_error = getattr(error, "orig", None) or error
+    detail = str(driver_error).strip()
+    first_line = detail.splitlines()[0] if detail else "sin detalle"
+    lowered = detail.lower()
+    missing = ("does not exist" in lowered or "no such table" in lowered) and any(table in lowered for table in tables)
+    return f"{type(driver_error).__name__}: {first_line}", missing

@@ -1,9 +1,10 @@
 """Seeder: carga los 15 proveedores del briefing, no duplica y confirma el recuento en consola."""
 
 from fastapi.testclient import TestClient
+from sqlmodel import create_engine
 
+from app.core.database import DATABASE_URL_ENV
 from app.domains.suppliers import seed as seed_module
-from app.domains.suppliers.database import DB_PATH_ENV
 from app.domains.suppliers.repository import SupplierRepository
 from app.domains.suppliers.seed import SUPPLIERS_SEED, seed, seed_if_empty
 from app.main import app
@@ -65,62 +66,42 @@ def test_seed_if_empty_only_runs_on_an_empty_table(supplier_repository):
     assert supplier_repository.count() == 14
 
 
-def test_main_prints_inserted_count(tmp_path, monkeypatch, capsys):
-    db_path = tmp_path / "cli.json"
-    monkeypatch.setenv(DB_PATH_ENV, str(db_path))
-
-    assert seed_module.main() == 0
+def test_main_prints_inserted_count(inventory_engine, capsys):
+    assert seed_module.main(inventory_engine) == 0
     first = capsys.readouterr().out
-    assert seed_module.main() == 0
+    assert seed_module.main(inventory_engine) == 0
     second = capsys.readouterr().out
 
-    assert "15 proveedores insertados, 0 ya existían. Total en la base: 15" in first
-    assert "0 proveedores insertados, 15 ya existían. Total en la base: 15" in second
-    assert db_path.exists()
+    assert "15 proveedores insertados, 0 ya existían. Total en la base: 15." in first
+    assert "0 proveedores insertados, 15 ya existían. Total en la base: 15." in second
 
 
-def test_main_reports_corrupt_database_and_leaves_it_untouched(tmp_path, monkeypatch, capsys):
-    db_path = tmp_path / "cli.json"
-    db_path.write_text("{corrupto", encoding="utf-8")
-    monkeypatch.setenv(DB_PATH_ENV, str(db_path))
-
-    assert seed_module.main() == 1
-    assert "no es un JSON válido" in capsys.readouterr().err
-    assert db_path.read_text(encoding="utf-8") == "{corrupto"
-
-
-def test_main_reports_database_that_cannot_be_opened(tmp_path, monkeypatch, capsys):
-    def denied(_path):
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setenv(DB_PATH_ENV, str(tmp_path / "cli.json"))
-    monkeypatch.setattr(SupplierRepository, "from_path", staticmethod(denied))
-    assert seed_module.main() == 1
-    assert "No se puede abrir la base de proveedores" in capsys.readouterr().err
+def test_main_without_database_url_asks_for_the_env_file(monkeypatch, capsys):
+    monkeypatch.delenv(DATABASE_URL_ENV, raising=False)
+    seed_module.get_engine.cache_clear()
+    try:
+        assert seed_module.main() == 1
+    finally:
+        seed_module.get_engine.cache_clear()
+    assert "--env-file .env" in capsys.readouterr().err
 
 
-def test_main_reports_write_failure(tmp_path, monkeypatch, capsys):
-    def full(_repository):
-        raise OSError(28, "No space left on device")
+def test_main_without_the_tables_asks_for_the_migration(tmp_path, capsys):
+    engine = create_engine(f"sqlite:///{tmp_path / 'empty.db'}")
 
-    monkeypatch.setenv(DB_PATH_ENV, str(tmp_path / "cli.json"))
-    monkeypatch.setattr(seed_module, "seed", full)
-    assert seed_module.main() == 1
+    assert seed_module.main(engine) == 1
     err = capsys.readouterr().err
-    assert "No space left on device" in err and "no se duplica" in err
+    assert "009_suppliers_incidents.sql" in err and "no se duplica" in err
+    engine.dispose()
 
 
-def test_main_rejects_invalid_seed_data_without_writing(tmp_path, monkeypatch, capsys):
-    db_path = tmp_path / "cli.json"
-    monkeypatch.setenv(DB_PATH_ENV, str(db_path))
+def test_main_rejects_invalid_seed_data_without_writing(inventory_engine, monkeypatch, capsys):
     broken = [{**SUPPLIERS_SEED[0], "rate_per_unit": -1}]
     monkeypatch.setattr(seed_module, "SUPPLIERS_SEED", broken)
 
-    assert seed_module.main() == 1
+    assert seed_module.main(inventory_engine) == 1
     assert "rate_per_unit" in capsys.readouterr().err
-    repository = SupplierRepository.from_path(db_path)
-    assert repository.count() == 0
-    repository.close()
+    assert SupplierRepository(inventory_engine).count() == 0
 
 
 def test_api_startup_seeds_an_empty_database(supplier_repository):

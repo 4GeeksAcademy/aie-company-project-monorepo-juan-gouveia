@@ -4,12 +4,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.core.storage import lock_for
 from app.domains.incidents.exceptions import InvalidTransitionError
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.models import IncidentCreate, IncidentRecord, IncidentStatus
-from app.domains.suppliers.models import SupplierCreate
-from app.domains.suppliers.repository import SupplierRepository
 
 T0 = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
 
@@ -142,26 +139,3 @@ def test_ids_come_from_the_file_when_another_process_inserted(tmp_path):
     assert api.create(new()).id == 3
     api.close()
     script.close()
-
-
-def test_suppliers_and_incidents_share_the_file_and_its_lock(tmp_path):
-    path = tmp_path / "db.json"
-    incidents = IncidentRepository.from_path(path)
-    suppliers = SupplierRepository.from_path(path)
-    assert incidents._lock is suppliers._lock is lock_for(path)
-
-    incidents.create(new())
-    suppliers.create(
-        SupplierCreate(
-            name="Carnes del Valle",
-            country="Colombia",
-            categories=["carne"],
-            rate_per_unit=28500,
-            currency="COP",
-            status="active",
-        )
-    )
-    incidents.create(new())
-    assert len(incidents.list()) == 2 and suppliers.count() == 1
-    incidents.close()
-    suppliers.close()

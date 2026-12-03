@@ -17,7 +17,6 @@ from app.domains.inventory.cache import invalidate_inventory
 from app.domains.inventory.thresholds import THRESHOLDS_METADATA
 from app.domains.locations.service import locations_cache
 from app.domains.suppliers.database import SUPPLIERS_METADATA
-from app.domains.suppliers.dependencies import get_repository as get_supplier_repository
 from app.domains.suppliers.repository import SupplierRepository
 from app.domains.tasks.dependencies import get_task_queue
 from app.domains.tasks.queue import TaskQueue
@@ -76,18 +75,13 @@ def auth_store(tmp_path):
     store.close()
 
 
-@pytest.fixture(autouse=True)
-def supplier_repository(tmp_path):
-    """Base TinyDB temporal en cada prueba: ninguna toca storage/brasaland-db.json.
+@pytest.fixture
+def supplier_repository(inventory_engine):
+    """Repositorio de proveedores sobre la base SQLite temporal de `inventory_engine` (tablas de la 009).
 
-    Es autouse porque el arranque de la API (lifespan) siembra proveedores, también en las
-    pruebas de incidentes.
+    La API usa la misma base: `get_repository` se construye con `get_engine`, que las pruebas sustituyen.
     """
-    repository = SupplierRepository.from_path(tmp_path / "suppliers-test.json")
-    app.dependency_overrides[get_supplier_repository] = lambda: repository
-    yield repository
-    app.dependency_overrides.pop(get_supplier_repository, None)
-    repository.close()
+    return SupplierRepository(inventory_engine)
 
 
 @pytest.fixture(autouse=True)

@@ -1,18 +1,15 @@
 """Piezas que los endpoints del dominio reciben por inyección de dependencias."""
 
-from threading import Lock
+from fastapi import Depends
 
-from app.domains.suppliers.database import get_db_path
+from app.core.database import get_engine
 from app.domains.suppliers.repository import SupplierRepository
 
-_repository: SupplierRepository | None = None
-_lock = Lock()
 
+def get_repository(engine=Depends(get_engine)) -> SupplierRepository:
+    """Repositorio sobre el motor SQLModel de la API (Supabase); las pruebas sustituyen `get_engine`.
 
-def get_repository() -> SupplierRepository:
-    """Una sola instancia por proceso. Se crea al primer uso, así importar la app no crea el archivo."""
-    global _repository
-    with _lock:
-        if _repository is None:
-            _repository = SupplierRepository.from_path(get_db_path())
-        return _repository
+    `engine` va sin anotación por lo mismo que en `get_db`: el tipo solo se importa para el análisis
+    estático. El repositorio no guarda estado: cada operación abre y cierra su sesión.
+    """
+    return SupplierRepository(engine)

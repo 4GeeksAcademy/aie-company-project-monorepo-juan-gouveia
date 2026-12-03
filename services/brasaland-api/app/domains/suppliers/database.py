@@ -20,19 +20,6 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import registry
 from sqlmodel import JSON, Field, Index, SQLModel, text
 
-from app.core.storage import (
-    BRASALAND_DB_PATH_ENV as DB_PATH_ENV,
-)
-from app.core.storage import (
-    DEFAULT_BRASALAND_DB_PATH as DEFAULT_DB_PATH,
-)
-from app.core.storage import (
-    get_brasaland_db_path as get_db_path,
-)
-from app.core.storage import (
-    open_db,
-)
-
 SUPPLIERS_TABLE = "suppliers"
 RATE_HISTORY_TABLE = "supplier_rate_history"
 # UUID (TinyDB) de quien registró una tarifa.
@@ -84,17 +71,3 @@ class SupplierRateRow(SuppliersBase, table=True):
     recorded_at: datetime = Field(default_factory=utc_now)
     # NULL en la copia desde TinyDB y en el seed.
     recorded_by: str | None = Field(default=None, max_length=USER_UUID_LENGTH)
-
-
-# Hasta F2 (repositorio sobre SQLModel), el repositorio TinyDB sigue usando estos nombres.
-__all__ = [
-    "DB_PATH_ENV",
-    "DEFAULT_DB_PATH",
-    "RATE_HISTORY_TABLE",
-    "SUPPLIERS_METADATA",
-    "SUPPLIERS_TABLE",
-    "SupplierRateRow",
-    "SupplierRow",
-    "get_db_path",
-    "open_db",
-]

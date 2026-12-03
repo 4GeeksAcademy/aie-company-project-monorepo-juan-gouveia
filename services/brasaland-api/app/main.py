@@ -20,7 +20,8 @@ from app.domains.incidents.router import router as incidents_router
 from app.domains.inventory.router import router as inventory_router
 from app.domains.locations.router import router as locations_router
 from app.domains.profiles.router import router as profiles_router
-from app.domains.suppliers.dependencies import get_repository as get_supplier_repository
+from app.domains.suppliers.exceptions import SuppliersUnavailable
+from app.domains.suppliers.repository import SupplierRepository
 from app.domains.suppliers.router import router as suppliers_router
 from app.domains.suppliers.seed import seed_if_empty
 from app.domains.tasks.dependencies import get_task_queue, queue_configured
@@ -55,17 +56,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except (ApiError, TaskQueueUnavailable) as error:
             logger.warning("Cola de tareas sin conexión al arrancar: %s", error)
 
-    # El directorio de proveedores nunca arranca vacío: si la tabla no tiene datos, se siembra.
-    # Se respeta dependency_overrides para que las pruebas usen su propia base temporal.
-    repository = app.dependency_overrides.get(get_supplier_repository, get_supplier_repository)()
-    result = seed_if_empty(repository)
-    if result is not None:
-        logger.info("Directorio de proveedores sembrado: %s proveedores insertados.", result.inserted)
-
     # Inventario (Hito 5): sin DATABASE_URL la API no arranca. Crea en Supabase las tablas que falten.
     # Las pruebas sustituyen get_engine por un SQLite temporal.
     engine = app.dependency_overrides.get(get_engine, get_engine)()
     init_db(engine)
+
+    # El directorio de proveedores nunca arranca vacío: si la tabla no tiene datos, se siembra. Sus tablas
+    # las crea la migración 009 (PR 6): si falta, la API arranca igual y sus rutas responden 503.
+    try:
+        result = seed_if_empty(SupplierRepository(engine))
+    except SuppliersUnavailable as error:
+        logger.warning("No se pudo comprobar el directorio de proveedores al arrancar: %s", error.reason)
+    else:
+        if result is not None:
+            logger.info("Directorio de proveedores sembrado: %s proveedores insertados.", result.inserted)
     yield
 
 
