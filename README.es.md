@@ -57,7 +57,7 @@ Este repositorio contiene el proyecto de **Brasaland**. `CONTEXT.md` (y su versi
 | --- | --- | --- |
 | Web corporativa | [`uis/website/`](./uis/website/README.es.md) | App Next.js en el puerto 3000. El envío del formulario de Brasa Points es simulado |
 | Backoffice | [`uis/backoffice/`](./uis/backoffice/README.es.md) | App Next.js en el puerto 3001: Talent Pipeline Tracker (`/talento`), análisis de incidencias (`/incidencias`), directorio de proveedores (`/proveedores`) y pruebas de funciones (`/funciones`). Exige sesión en todas las vistas salvo `/login` y `/register` (token JWT en `localStorage`) |
-| API de Brasaland | [`services/brasaland-api/`](./services/brasaland-api/README.es.md) | FastAPI, organizada por dominios. Implementa `incidents` y `suppliers` (este último con TinyDB provisional), y la autenticación JWT (`auth`, `users` y `profiles`) |
+| API de Brasaland | [`services/brasaland-api/`](./services/brasaland-api/README.es.md) | FastAPI, organizada por dominios. Implementa `incidents`, `suppliers` e `inventory` sobre Supabase, y la autenticación JWT (`auth`, `users` y `profiles`, en TinyDB) |
 | Script de reporte de incidentes | [`scripts/incident-report/`](./scripts/incident-report/README.es.md) | CLI en Python que valida y resume el CSV de incidentes y exporta `data/process/results.csv`. Reutiliza la lógica de análisis de la API |
 | Paquetes compartidos | [`packages/`](./packages/README.es.md) | `@repo/brasa-core` es transitorio (lo usa `/funciones`); `@repo/shared-types` aún no tiene consumidores |
 | Datos | [`data/raw/`](./data/raw/README.es.md) | `incidents-brasaland.csv` (100 incidentes de prueba) |
@@ -98,7 +98,7 @@ Crear el `.env` es el único paso manual: los secretos no pueden estar en Git. S
 
 - **Las llamadas entre servicios usan el nombre del servicio.** El intermediario (BFF) del backoffice llama a `http://api:8000/api/v1` (`API_BASE_URL`). Las URL que usa el navegador (`NEXT_PUBLIC_API_BASE_URL`, `FRONTEND_URL`) siguen siendo de `localhost`.
 - **Recarga en caliente:** el código está montado con bind mounts, así que los cambios en el host se ven sin reconstruir. Docker Desktop no propaga los eventos de archivos de Windows ni de macOS, así que los dos servicios vigilan los cambios por sondeo (`NEXT_WATCH_POLL_INTERVAL_MS`, `WATCHFILES_FORCE_POLLING`). Next.js usa Turbopack, igual que fuera de Docker (hasta Next 16.3.5 hacía falta `--webpack`, porque Turbopack no detectaba esos cambios).
-- **Datos:** los archivos TinyDB de `services/brasaland-api/storage/` son los mismos que usa la API fuera de Docker. El inventario está en Supabase, fuera del stack.
+- **Datos:** el archivo TinyDB de usuarios de `services/brasaland-api/storage/` es el mismo que usa la API fuera de Docker. Inventario, proveedores e incidencias están en Supabase, fuera del stack.
 - **Cada servicio recibe solo sus variables**, interpoladas desde el `.env`. Next.js también carga `uis/backoffice/.env.local` desde la carpeta montada, pero las variables de Compose tienen prioridad.
 
 Comandos útiles (desde la raíz del repositorio):

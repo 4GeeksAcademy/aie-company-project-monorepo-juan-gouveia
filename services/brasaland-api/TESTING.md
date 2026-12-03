@@ -44,7 +44,7 @@ API-042 coverage with its own modules alone (the 60% target):
 uv run pytest tests/suppliers tests/incidents --cov=app.domains.suppliers --cov=app.domains.incidents
 ```
 
-No `.env` is needed: `tests/conftest.py` sets a test `SECRET_KEY` and uses temporary TinyDB databases and a fake email sender. No test touches `storage/` or sends email.
+No `.env` is needed: `tests/conftest.py` sets a test `SECRET_KEY` and uses a temporary TinyDB database (authentication), a temporary SQLite database instead of Supabase and a fake email sender. No test touches `storage/` or sends email.
 
 ### Backoffice (Jest)
 
@@ -280,7 +280,7 @@ With the draft cases done, a dedicated pass was made with the AI agent (Claude C
 > **Status (2026-11-10): complete.** Extra ticket API-042: two groups of backoffice endpoints other than authentication, with the same three-level structure and at least 60% coverage of the tested modules. The case plan was reviewed before writing the tests. There are 11 modules and 101 cases; on their own, they reach **84%** coverage of both domains (see "Coverage").
 
 - **Groups (decision E-1):** the supplier directory (6 endpoints, `tests/suppliers/`) and the incident manager (5 endpoints, `tests/incidents/`). The CSV analyzer (`/incidents/analyze` and `/results/export`) is left out.
-- **How (E-2):** one module per endpoint that calls the route function with a temporary TinyDB repository, without HTTP, like `tests/auth/`. The router tests that already existed moved to `tests/integration/` (E-3).
+- **How (E-2):** one module per endpoint that calls the route function with a temporary repository (TinyDB then; SQLite since PR 6), without HTTP, like `tests/auth/`. The router tests that already existed moved to `tests/integration/` (E-3).
 - **What is asserted:** the `ApiError` (status and code), what is stored, and the rules of the briefing models. FastAPI's validation of parameters (for example, an invalid `?country=`) is HTTP: the integration tests cover it; here the rule is tested, that is, that the value isn't in the briefing enum.
 - **Time:** `updated_at` is controlled by replacing the supplier repository's clock (the `clock` fixture, which pins `utc_now`) or with the incident repository's `now` parameter, never by waiting.
 - **Fixtures:** `repository` and `add_supplier` (`tests/suppliers/conftest.py`), and `repository` and `add_incident` (`tests/incidents/conftest.py`), which moves the incident to a status through valid transitions. Valid starting data in `supplier_data` and `incident_data` (each folder's `helpers.py`). `raises_api_error` moved to `tests/helpers.py`, shared by the three suites.

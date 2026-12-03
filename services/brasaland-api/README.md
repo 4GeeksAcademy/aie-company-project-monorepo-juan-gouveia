@@ -3,7 +3,8 @@
 Brasaland's central API, built with FastAPI and organized by domain as described in [`docs/ARCHITECTURE_PROPOSAL.md`](../../docs/ARCHITECTURE_PROPOSAL.md). It implements these domains:
 
 - **`incidents`:** the analysis of the operational incidents CSV used by Operations and the backoffice, and the centralized incident manager (registration, tracking and metrics).
-- **`suppliers`:** Procurement's supplier directory, stored in TinyDB.
+- **`suppliers`:** Procurement's supplier directory, with the rate history. Stored in Supabase (PostgreSQL) with SQLModel, like the incident manager (PR 6).
+- **`procurement`:** consolidated purchases per supplier and currency (PR 6). It has no tables: it asks `inventory` for the entries and `suppliers` for the names, through their `service.py`.
 - **`auth`, `users` and `profiles`:** JWT sign-in, users (credentials only) and profiles (name and contact details), stored in TinyDB (ticket AUTH-01).
 - **`inventory`:** ingredients, supplier deliveries and consumption or waste exits, with stock calculated from the orders. Stored in Supabase (PostgreSQL) with SQLModel (Milestone 5, ticket BRD-0512).
 
@@ -15,15 +16,16 @@ Brasaland's central API, built with FastAPI and organized by domain as described
 - **Inventory (Milestone 5, branch `feature/inventory-orm`):** 6 routes under `/api/v1/inventory`, with calculated stock and no way to edit it directly. See [`inventory` domain](#inventory-domain).
 - **Passwords (AUTH-03, branch `feature/password-reset`):** reset by email (Resend) and change while signed in. See [Password reset and change](#password-reset-and-change).
 - **Incident manager (branch `feature/incident-manager`):** creation, filtered list, detail, status changes and metrics. See [Centralized incident manager](#centralized-incident-manager).
+- **TinyDB to Supabase (PR 6, branch `feature/tinydb-to-supabase`):** suppliers and the incident manager move to Supabase (migration 009, copied with `uv run copy-tinydb`), inventory entries are linked to the directory (`supplier_id`), and there is a rate history and consolidated purchases. See [`suppliers` domain](#suppliers-domain) and [Copy from TinyDB](#copy-from-tinydb-uv-run-copy-tinydb).
 - **Telemetry (branches `feature/telemetry-capture` and `feature/telemetry-storage`):** `POST /telemetry/events` validates each event of the backoffice batches on its own, stores the valid ones in the Supabase `telemetry_events` table with a single INSERT per batch and answers `{"received", "stored", "rejected"}`. See [Telemetry receiver](#telemetry-receiver-post-telemetryevents).
-- **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 6 `suppliers` routes and the 9 `inventory` routes (the 6 of the briefing, `GET /price-alerts` and the `PUT` and `DELETE` of the minimums per location), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
+- **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 7 `suppliers` routes, the `procurement` one and the 9 `inventory` routes (the 6 of the briefing, `GET /price-alerts` and the `PUT` and `DELETE` of the minimums per location), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
 - **Storage:**
   - The latest incident analysis is kept in memory and is lost when the API restarts.
-  - Suppliers and the manager's incidents are stored in a TinyDB file, `storage/brasaland-db.json`, which survives restarts. Each has its own table, and they share one lock per file. TinyDB is temporary until Postgres with an ORM exists.
+  - Suppliers (with their rate history) and the manager's incidents are stored in **Supabase** with SQLModel since PR 6: tables `suppliers`, `supplier_rate_history`, `incidents` and `incident_seed_log`. Only [`migrations/009_suppliers_incidents.sql`](./migrations/009_suppliers_incidents.sql) creates them, with RLS; without it, their routes answer 503 (`suppliers_unavailable`, `incidents_unavailable`) and the log asks for the migration. Until PR 6 they lived in `storage/brasaland-db.json` (TinyDB), which is no longer used.
   - Users, profiles and password reset links (`password_resets`) are stored in another TinyDB file, `storage/auth-db.json`. As the briefing requires, users and profiles will stay in TinyDB even after PostgreSQL arrives.
   - Inserts into that file compute the document ID by reading the file, so they do not clash with writes from another process (for example, `uv run create-admin` while the API is running).
-  - In the TinyDB domains, only `repository.py` and `database.py` know about storage.
-  - Inventory is stored in **Supabase** (PostgreSQL) with SQLModel: tables `ingredients`, `ingredient_entries` and `ingredient_exits`. The connection lives in `app/core/database.py`, and the API keeps both connections open at once: TinyDB for authentication and Supabase for inventory. No users table is replicated in Supabase: orders only store the TinyDB `user_uuid`.
+  - In the TinyDB domains (authentication), only `repository.py` and `database.py` know about storage.
+  - Inventory is stored in **Supabase** (PostgreSQL) with SQLModel: tables `ingredients`, `ingredient_entries` and `ingredient_exits`. The connection lives in `app/core/database.py`, and the API keeps both connections open at once: TinyDB for authentication and Supabase for the rest of the business data. No users table is replicated in Supabase: orders and the rate history only store the TinyDB UUID.
 
 ## Requirements
 
@@ -37,7 +39,7 @@ From this folder:
 ```bash
 uv sync --extra dev                                 # creates .venv and installs what uv.lock pins
 cp .env.example .env                                # and fill in SECRET_KEY and DATABASE_URL (see below)
-uv run seed                                         # loads the briefing suppliers (optional)
+uv run --env-file .env seed                         # loads the briefing suppliers into Supabase (optional; needs migration 009)
 uv run create-admin                                 # creates the first administrator (required by the inventory seed)
 uv run set-location ana@brasaland.com 3            # assigns an account its location (managers and users need one to record orders)
 uv run --env-file .env seed-inventory               # loads the briefing inventory into Supabase
@@ -68,9 +70,8 @@ The API **does not start** if `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` or `DA
 |---|---|---|
 | `SECRET_KEY` | Yes | JWT signing key, at least 32 characters. Generate one with `uv run python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Yes | Minutes an access token is valid (integer greater than 0) |
-| `DATABASE_URL` | Yes | Supabase PostgreSQL connection string for inventory: **Connect → Session pooler** (works over IPv4), with the database password instead of `[YOUR-PASSWORD]`. **It is a secret: it only goes in `.env`.** It must start with `postgresql://`; the API uses the psycopg2 driver. Special characters in the password (`@`, `:`, `/`, `#`…) must be URL-encoded (`%40`…) |
+| `DATABASE_URL` | Yes | Supabase PostgreSQL connection string (inventory, suppliers, manager incidents, telemetry and reports): **Connect → Session pooler** (works over IPv4), with the database password instead of `[YOUR-PASSWORD]`. **It is a secret: it only goes in `.env`.** It must start with `postgresql://`; the API uses the psycopg2 driver. Special characters in the password (`@`, `:`, `/`, `#`…) must be URL-encoded (`%40`…) |
 | `AUTH_DB_PATH` | No | TinyDB file for users and profiles; defaults to `storage/auth-db.json` |
-| `BRASALAND_DB_PATH` | No | TinyDB file for suppliers; defaults to `storage/brasaland-db.json` |
 | `RESEND_API_KEY` | No | [Resend](https://resend.com/api-keys) API key with "Sending access". **It is a secret: it only goes in `.env`.** Without it, the API starts, logs a warning and does not send password reset emails |
 | `EMAIL_FROM` | No | Sender of the emails; defaults to `Brasaland <onboarding@resend.dev>`. Without a verified domain in Resend, that sender only delivers to the Resend account's email |
 | `FRONTEND_URL` | No | Backoffice address, used for the `<FRONTEND_URL>/reset-password?token=...` link; defaults to `http://localhost:3001`. Its origin is also the only one allowed by the `/telemetry` CORS |
@@ -81,26 +82,26 @@ The API **does not start** if `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` or `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov and httpx
-uv run pytest          # all 1426 tests
+uv run pytest          # all 1464 tests
 uv run pytest --cov    # with coverage of app/
 ```
 
-The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1426 tests break down as follows:
+The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1464 tests break down as follows:
 
 - **Authentication unit tests (147, `tests/auth/`, ticket AUTH-088):** the logic of the 15 `auth`, `users` and `profiles` endpoints and of the tokens, without HTTP: happy path, edge case and failure mode for each. On their own, they reach 88% coverage of authentication.
 - **Supplier and incident unit tests (106, `tests/suppliers/` and `tests/incidents/`, ticket API-042):** the logic of the 6 supplier endpoints and the 5 incident manager endpoints, without HTTP, with the three levels for each. On their own, they reach 84% coverage of both domains.
 - **Inventory (143, `tests/inventory/`, Milestone 5 and later):** models (tables, FKs and unique SKU enforced by the database), schemas with the briefing values, the endpoints and the service without HTTP (calculated stock, 400 without writing, `user_uuid` of the authenticated user), the seed and the query count (no N+1); and, from later tasks, the price alerts and the stock and minimums per location (PR 5). Together with the integration and SQL connection tests, the domain reaches 97% coverage.
-- **HTTP integration (530, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
-- **`core` (118):** configuration from the environment (the API doesn't start without a key or without `DATABASE_URL`), the SQL connection (per-request session and psycopg2 driver), password hashing and tokens, email sending, and error headers.
+- **HTTP integration (547, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **`core` (139):** configuration from the environment (the API doesn't start without a key or without `DATABASE_URL`), the SQL connection (per-request session and psycopg2 driver), password hashing and tokens, email sending, error headers, the migrations (RLS and the briefing values in 009), the copy from TinyDB, and the dependencies between suppliers, inventory and procurement.
 - **`incidents` (51, `tests/domains/`):** the CSV analyzer service and the incident manager (model with the exact values, and repository: lifecycle, filters, `/summary` and the seed without duplicates). The console script (`scripts/incident-report/`) also tests the CSV rules.
-- **`suppliers` (67, `tests/domains/`):** the model with the briefing values, the seeder and the repository (including writes from two processes).
+- **`suppliers` (66, `tests/domains/`):** the model with the briefing values, the seeder and the repository (including writes from two processes).
 - **`users`, `profiles` and `auth` (82, `tests/domains/`):** models, repositories (including writes from another process), the user service, `uv run create-admin` and `uv run set-location`.
-- **Telemetry (129, `tests/telemetry/`):** the event catalogue generated from the schemas, the models, the per-event validation and storage of the receiver, and the technical report (period, analysis with Pandas and the task contract).
+- **Telemetry (130, `tests/telemetry/`):** the event catalogue generated from the schemas, the models, the per-event validation and storage of the receiver, and the technical report (period, analysis with Pandas and the task contract).
 - **Business reporting (23, `tests/reporting/`):** the `/reporting` endpoints (weekly KPIs, latest run and manual trigger), with Prefect simulated.
 - **Task queue (20, `tests/tasks/`):** `TaskQueue` without HTTP (deduplication and the states the router does not reach), with Redis and Celery simulated.
 - **Locations (10, `tests/locations/`):** migration 004 and `GET /api/v1/locations` (the 14 rows, the incident manager codes, the cache and the 503 without the table).
 
-Each test uses temporary TinyDB databases, a temporary SQLite database instead of Supabase (with foreign keys enabled) and its own configuration, so it never touches `storage/` or Supabase, nor depends on `.env`.
+Each test uses a temporary TinyDB database for authentication, a temporary SQLite database instead of Supabase (with the migration 009 tables and foreign keys enabled) and its own configuration, so it never touches `storage/` or Supabase, nor depends on `.env`.
 
 ## Structure
 
@@ -112,7 +113,8 @@ app/
 │   ├── database.py         # Supabase: SQLModel engine (DATABASE_URL, psycopg2), init_db (create_all) and get_db (per-request session)
 │   ├── security.py         # bcrypt hashing and JWTs: access tokens and reset tokens (purpose, jti)
 │   ├── email.py            # EmailMessage and senders: Resend, or disabled without RESEND_API_KEY
-│   ├── storage.py          # Shared brasaland-db.json: path, opening, per-file lock and insert_with_file_id
+│   ├── storage.py          # insert_with_file_id: the ID of an auth TinyDB document, read from the file
+│   ├── copy_tinydb.py      # `uv run copy-tinydb`: copies suppliers and incidents from brasaland-db.json to Supabase (PR 6)
 │   ├── timing.py           # Timing middleware and X-Request-Id: one log line per request (api.timing logger)
 │   ├── logs.py             # console_logger: own loggers with console output
 │   ├── cors.py             # CORS limited to a route prefix (only /telemetry)
@@ -148,18 +150,23 @@ app/
     │   ├── schemas.py      # Analysis response format
     │   ├── repository.py   # Latest analysis, in memory
     │   ├── models.py       # Manager: Incident, briefing enumerations and lifecycle
-    │   ├── incident_repository.py # Manager: incidents and incident_seed_log tables (TinyDB)
+    │   ├── database.py     # Manager: incidents and incident_seed_log SQLModel tables (own registry; created by 009)
+    │   ├── incident_repository.py # Manager: reads and writes in Supabase; a database failure is a 503
     │   ├── manager_router.py # Manager: /incidents endpoints
     │   └── dependencies.py # Repository injection
     ├── inventory/
     │   ├── models.py       # ORM models (SQLModel): Ingredient, IngredientEntry, IngredientExit
     │   ├── schemas.py      # Pydantic request and response schemas, separate from the models
-    │   ├── service.py      # Stock calculated in SQL (total and per location), negative stock rejection per location and lists without N+1
+    │   ├── service.py      # Stock calculated in SQL (total and per location), negative stock rejection per location, lists without N+1 and spend per supplier for procurement
+    │   ├── links.py        # Links entries to the directory (supplier_id), with the IDs from suppliers.service
     │   ├── thresholds.py   # Minimums per location: the unit's, or the one configured in stock_thresholds (migration 008)
     │   ├── price_alerts.py # Price alerts: ingredient_price_variance_detected events with product and supplier names
     │   ├── router.py       # /inventory endpoints
     │   ├── cache.py        # Cache for GET /products (60 s) and GET /orders (5 min); writes clear it
     │   └── seed.py         # Briefing seed data (`uv run seed-inventory`)
+    ├── procurement/
+    │   ├── purchases.py    # Consolidated purchases per supplier and currency: period, grouping and totals
+    │   └── router.py       # GET /purchases
     ├── locations/
     │   ├── models.py       # locations table (SQLModel with its own registry, outside init_db)
     │   ├── schemas.py      # LocationRead
@@ -179,14 +186,15 @@ app/
     │   ├── report.py       # Technical report: period, dedupe key and task arguments
     │   └── router.py       # POST /telemetry/events (receiver) and POST /telemetry/report (enqueues; admins only)
     └── suppliers/
-        ├── models.py       # Pydantic models: Supplier, SupplierCreate, RateUpdate, StatusUpdate
-        ├── database.py     # Suppliers table; path and opening come from core/storage.py
-        ├── repository.py   # Reads and writes; the only piece that knows TinyDB
+        ├── models.py       # Pydantic models: Supplier, SupplierCreate, RateUpdate, StatusUpdate, RateChange
+        ├── database.py     # suppliers and supplier_rate_history SQLModel tables (own registry; created by 009)
+        ├── repository.py   # Reads and writes in Supabase, with the rate history
+        ├── service.py      # What other domains ask for: the ID by name and the names by ID (read only)
         ├── router.py       # /suppliers endpoints
         ├── seed.py         # Initial suppliers from the briefing (`uv run seed`)
-        ├── exceptions.py   # DuplicateSupplierError
+        ├── exceptions.py   # DuplicateSupplierError, SuppliersUnavailable (503)
         └── dependencies.py # Repository injection
-storage/                    # brasaland-db.json and auth-db.json (TinyDB); ignored by Git
+storage/                    # auth-db.json (TinyDB) and backups/; ignored by Git
 tests/                      # Mirrors the app/ structure, plus auth/ (auth unit tests), inventory/ and integration/ (HTTP; see TESTING.md)
 ```
 
@@ -225,7 +233,7 @@ Incident registration and tracking from the backoffice (branch `feature/incident
 
 | Field | Values |
 |---|---|
-| `id` | Integer generated by TinyDB |
+| `id` | Integer generated by the database; incidents copied from TinyDB keep theirs |
 | `title` | Required, 1 to 120 characters |
 | `description` | Required, 1 to 2,000 characters |
 | `category` | `equipment_failure`, `supply_issue`, `customer_complaint`, `staff_issue`, `facility_issue`, `pos_system`, `delivery_issue`, `other` |
@@ -236,7 +244,8 @@ Incident registration and tracking from the backoffice (branch `feature/incident
 
 - Every new incident starts as `open`: `POST` accepts `status` only with that value.
 - Lifecycle: `open → in_progress | discarded`; `in_progress → resolved | discarded`. `resolved` and `discarded` are final.
-- It is stored in the `incidents` table of `storage/brasaland-db.json`, the same file as suppliers and with the same lock (`core/storage.lock_for`), because TinyDB rewrites the whole file on every write.
+- It is stored in the Supabase `incidents` table (migration 009). The list filters, counts and paginates in the database, and the status change locks the row (`FOR UPDATE`) so two simultaneous changes are applied one after the other.
+- Without the migration, or if the database fails, the manager routes answer 503 `incidents_unavailable`.
 
 ### Endpoints
 
@@ -269,7 +278,7 @@ Names and values match the briefing exactly:
 | `status` | text, required | `"active"` or `"suspended"` |
 | `contact_email` | text, optional | Valid email |
 | `notes` | text, optional | Up to 1000 characters |
-| `id` | integer, generated | `doc_id` assigned by TinyDB |
+| `id` | integer, generated | Assigned by the database; suppliers copied from TinyDB keep theirs |
 | `updated_at` | datetime, generated | UTC; set on creation and every time `rate_per_unit` changes |
 
 Clients cannot send `id`, `updated_at` or any unknown field: the API responds 422.
@@ -281,19 +290,41 @@ Clients cannot send `id`, `updated_at` or any unknown field: the API responds 42
 | `POST /api/v1/suppliers` | 201 with the full supplier and its `id` | 422 if the input is invalid; 409 `duplicate_supplier` if the name already exists |
 | `GET /api/v1/suppliers?country=&category=` | 200. Without parameters, all of them; filters can be combined | 422 if a filter has an unknown value |
 | `GET /api/v1/suppliers/{id}` | 200 | 404 `supplier_not_found` |
-| `PATCH /api/v1/suppliers/{id}/rate` | 200 with `{"rate_per_unit": ...}`. Updates `updated_at` | 404; 422 if the rate is ≤ 0 or missing |
+| `PATCH /api/v1/suppliers/{id}/rate` | 200 with `{"rate_per_unit": ...}`. Updates `updated_at` and adds the rate to the history | 404; 422 if the rate is ≤ 0 or missing |
 | `PATCH /api/v1/suppliers/{id}/status` | 200 with `{"status": ...}`. Does not change `updated_at`, which is the date of the last rate change | 404; 422 if the status is invalid |
 | `DELETE /api/v1/suppliers/{id}` | 200 with the deleted supplier | 404 |
+| `GET /api/v1/suppliers/{id}/rate-history` | 200 with its rates, newest first: `rate_per_unit`, `currency`, `recorded_at`, `recorded_by` (account UUID) and `recorded_by_name` (its profile name) | 404 |
 
-According to the briefing, suppliers are not deleted: they are suspended. `DELETE` only exists to correct wrong data.
+According to the briefing, suppliers are not deleted: they are suspended. `DELETE` only exists to correct wrong data; it also deletes the rate history, and the supplier's inventory entries are left without `supplier_id`.
 
-### Seeder and TinyDB file
+All of them answer 503 `suppliers_unavailable` if migration 009 is missing or the database fails.
 
-- **`uv run seed`:** inserts the 15 briefing suppliers that do not exist yet, comparing by name. It ends with a message such as `Seeder completado: 15 proveedores insertados, 0 ya existían. Total en la base: 15 (...)`. Running it again does not duplicate anything.
+### Rate history and purchases
+
+They cover two Procurement gaps in `CONTEXT.md`: the price history and the consolidated view of purchases in both markets (PR 6). Purchases belong to the `procurement` domain: `GET /api/v1/purchases?start=&end=&supplier_id=` answers 200 with the spend per supplier and currency in the period, 422 `invalid_period` and 503 `purchases_unavailable`.
+
+- **Rate history** (`supplier_rate_history`): one row on creation and another on every `PATCH /rate`, in the same transaction as the supplier and with the UUID of whoever recorded it. It starts with the copy from TinyDB, which only kept the current rate; those rows and the seed ones have no author.
+- **Link with the inventory:** each entry stores `supplier_id`, the directory supplier whose name matches `supplier_name` ignoring case and surrounding spaces, or `null` if it is not in the directory. `supplier_name` is kept, as the Milestone 5 briefing requires.
+- **Consolidated purchases:** the spend is the sum of `quantity × unit_cost` of the period's entries, in the currency of the ingredient's country (COP or USD). Currencies are never added together: there is no conversion. Entries without `unit_cost` (older than gap B5) are counted in `entries_without_cost` and add no spend. Entries not linked to a supplier get their own row, with the name written in the entry.
+- **Period:** `start` and `end` (UTC dates, inclusive). Defaults to the last 30 days; at most 366. With `supplier_id`, only that supplier.
+
+### Seeder
+
+- **`uv run --env-file .env seed`:** inserts into Supabase the 15 briefing suppliers that do not exist yet, comparing by name. It ends with a message such as `Seeder completado: 15 proveedores insertados, 0 ya existían. Total en la base: 15 (...)`. Running it again does not duplicate anything.
 - **On API startup:** it seeds only if the table is empty, so the demo never starts empty. A supplier deleted with `DELETE` does not come back on restart; `uv run seed` does restore it.
-- **File:** `storage/brasaland-db.json`, readable UTF-8, ignored by Git. It can be changed with the `BRASALAND_DB_PATH` variable.
-- **Back to the initial data:** delete the file and restart the API, or run `uv run seed`.
-- **Two processes on the same file:** the repository uses no cache and computes each ID from the file, so `uv run seed` can run while the API is up. Even so, TinyDB is not designed for many processes writing at once. It is enough for a directory of about 20 suppliers managed by a small team.
+- **First rate:** each seeded supplier starts its history with the briefing rate, without an author.
+- **Without migration 009:** the API still starts and warns in the log; `uv run seed` exits with code 1 and asks for it.
+- **With the API running:** it can run; the unique index on the name prevents duplicates even if two creations arrive at once.
+
+### Copy from TinyDB (`uv run copy-tinydb`)
+
+It runs once, after applying migration 009: `uv run --env-file .env copy-tinydb [--from <path>]` (defaults to `storage/brasaland-db.json`).
+
+- It copies suppliers, incidents and `incident_seed_log` **with their IDs and dates**, because the telemetry already stored points to the supplier IDs, and it resets the Postgres sequences.
+- It validates every record with the API models before writing; if any fails, it writes nothing and exits with code 1.
+- It starts the rate history (one row per supplier) and links the existing inventory entries to their supplier.
+- It is idempotent and does not modify the JSON. Once the totals are checked, the JSON is moved by hand to `storage/backups/`.
+- It does not touch `storage/auth-db.json`: users and profiles stay in TinyDB.
 
 ## `inventory` domain
 
@@ -306,13 +337,14 @@ Entity and field names are exactly the briefing's. The ORM models (`models.py`) 
 | Entity (table) | Fields | Rules |
 |---|---|---|
 | `Ingredient` (`ingredients`) | `id`, `name`, `sku`, `unit`, `category`, `country` | Unique `sku`; `unit`: `kg`, `litro` or `unidad`; `category`: `meat`, `produce`, `sauce`, `beverage`, `packaging` or `cleaning`; `country`: `CO` or `US`. **No stock column**: `current_stock` only exists in the response |
-| `IngredientEntry` (`ingredient_entries`) | `id`, `ingredient_id` (FK), `quantity`, `supplier_name`, `unit_cost`, `location_id`, `created_at`, `user_uuid` | `quantity` > 0; `unit_cost` > 0, required, in the currency of the ingredient's country (COP or USD); `location_id` from 1 to 14 (not an FK) |
+| `IngredientEntry` (`ingredient_entries`) | `id`, `ingredient_id` (FK), `quantity`, `supplier_name`, `supplier_id`, `unit_cost`, `location_id`, `created_at`, `user_uuid` | `quantity` > 0; `unit_cost` > 0, required, in the currency of the ingredient's country (COP or USD); `location_id` from 1 to 14 (not an FK) |
 | `IngredientExit` (`ingredient_exits`) | `id`, `ingredient_id` (FK), `quantity`, `reason`, `waste_reason`, `location_id`, `created_at`, `user_uuid` | `reason`: `consumption` or `waste`; `waste_reason` (`expired`, `kitchen_error` or `theft_suspected`) is required for waste and rejected for consumption (422 on the field) |
 
 - **`current_stock`** = sum of the ingredient's entries − sum of its exits **across all locations**, calculated by the database on every read: the briefing's rule 1, unchanged.
 - **Stock per location** (PR 5, gap B3 of the telemetry plan): `stock_by_location` splits that total by `location_id`, each location with its minimum. Everything operational is per location: an exit can only use the stock of its own location (see [Stock and minimums per location](#stock-and-minimums-per-location)). This reverses decision D7 of Milestone 5 in rule 2.
 - **`user_uuid`** is the TinyDB `id` of the authenticated user; the API sets it from the token. Sending it in the body returns 422. It is not an FK: users are not replicated in Supabase.
 - **`created_at`** is set by the API, in UTC.
+- **`supplier_id`** (PR 6) is set by the API from `supplier_name`: the directory supplier with that name, or `null` if it is not there. It is an FK to `suppliers` that only migration 009 creates (`ON DELETE SET NULL`); it is not part of the Milestone 5 briefing. See [Rate history and purchases](#rate-history-and-purchases).
 - **`unit_cost` and `waste_reason`** (telemetry capture, gaps B5 and B6 of the [plan](../../docs/telemetry/telemetry-plan.md)): responses return them as `null` for older orders. On an existing database, `create_all` does not add these columns: run [`migrations/001_inventory_unit_cost_waste_reason.sql`](./migrations/001_inventory_unit_cost_waste_reason.sql) once in the Supabase SQL Editor **before** starting the API with this code.
 - **RLS in Supabase** (telemetry storage, Phase 4): Supabase exposes the `public` tables through its REST API to the `anon` and `authenticated` roles, and the inventory tables were created without RLS. [`migrations/003_inventory_rls.sql`](./migrations/003_inventory_rls.sql) enables RLS with no policies and revokes those roles' privileges (also on the `id` sequences), as 002 does for `telemetry_events`. The API connects as `postgres`, which is not subject to RLS, so nothing changes for it. Run it once in the SQL Editor, and again if the tables are recreated on a new database. `tests/core/test_migrations.py` fails if an API table is left without RLS in some migration.
 
@@ -677,15 +709,15 @@ The incident file type is validated by extension, not by `Content-Type`, because
 
 ### Console commands
 
-`uv run seed`, `uv run create-admin`, `uv run set-location` and `uv run seed-inventory` write the result to `stdout` and errors to `stderr`, without a traceback, and exit with code 0 on success and 1 on failure (`create-admin` exits with 130 when cancelled with Ctrl+C). The first two detect a database that cannot be opened, is not valid JSON (it is left untouched) or cannot be written. `seed-inventory` detects a missing administrator or `DATABASE_URL` and Supabase connection failures; for the latter it only shows the error type, because the driver message may include the connection host or user.
+`uv run seed`, `uv run create-admin`, `uv run set-location`, `uv run seed-inventory` and `uv run copy-tinydb` write the result to `stdout` and errors to `stderr`, without a traceback, and exit with code 0 on success and 1 on failure (`create-admin` exits with 130 when cancelled with Ctrl+C). `create-admin` and `set-location` detect a TinyDB database that cannot be opened, is not valid JSON (it is left untouched) or cannot be written. The ones that write to Supabase (`seed`, `seed-inventory` and `copy-tinydb`) need `--env-file .env` and detect a missing `DATABASE_URL` and database failures (`seed` and `copy-tinydb` also ask for migration 009 if their tables are missing); for those failures they only show the error type, because the driver message may include the connection host or user.
 
-Both show the absolute path of the database they use, on purpose: only the person operating the server sees it, in their own console, and since `BRASALAND_DB_PATH` and `AUTH_DB_PATH` can point anywhere, it is how they confirm which file was changed. The API never returns that path to a client.
+`create-admin` and `set-location` show the absolute path of the TinyDB file they use, on purpose: only the person operating the server sees it, in their own console, and since `AUTH_DB_PATH` can point anywhere, it is how they confirm which file was changed. The API never returns that path to a client.
 
 ## Who uses it
 
 - **`uis/backoffice`:** through its intermediary `app/api/[...path]/route.ts` (BFF pattern), with the server variable `API_BASE_URL=http://localhost:8000/api/v1`. The browser does not call the API directly, so no CORS is needed; the only exception is the telemetry receiver (see [Telemetry receiver](#telemetry-receiver-post-telemetryevents)). The `/incidencias` and `/proveedores` tools use it, and so do the session views (`/login`, `/register`). The browser stores the token in `localStorage` and sends it in `Authorization: Bearer`; the intermediary forwards it as is (ticket AUTH-02).
 - **`scripts/incident-report/analyze.py`:** uses the same rules as the API, from `packages/shared`; it does not use HTTP.
-- **`scripts/seed_incidents.py`:** loads the historical CSV into the incident manager through the API repository (`IncidentRepository`) on the same TinyDB file; it does not use HTTP.
+- **`scripts/seed_incidents.py`:** loads the historical CSV into the incident manager through the API repository (`IncidentRepository`) on Supabase; it does not use HTTP.
 
 ## Differences from the course assignment
 
@@ -697,6 +729,8 @@ The assignments ask for `/services/api`, with routes such as `/api/incidents/...
 Authentication follows the same pattern: the briefing asks for `/auth`, `/users` and `/profiles`, and here they live under `/api/v1`. Sign-in also accepts a form as well as JSON, and sign-up does not accept `role`.
 
 Inventory (Milestone 5) does too: the assignment asks for `services/database.py`, `models.py`, `schemas.py` and `routers/inventory.py`, and here it is the `app/domains/inventory/` domain, with routes under `/api/v1/inventory`. The SQLModel engine has its own module (`app/core/database.py`) so the auth TinyDB configuration is left untouched.
+
+Suppliers and the incident manager were stored in TinyDB, as their assignments asked, and moved to Supabase in PR 6. The reasons and what changes for each assignment are in [`docs/BRIEFING_DIVERGENCES.md`](../../docs/BRIEFING_DIVERGENCES.md#tinydb-a-supabase-pr-6) (in Spanish).
 
 The assignment's file names are kept inside the `suppliers` domain. From the browser, routes look as in the assignment: the backoffice exposes `/api/suppliers` and `/api/incidents/...`, and its intermediary forwards them to `/api/v1/...`.
 

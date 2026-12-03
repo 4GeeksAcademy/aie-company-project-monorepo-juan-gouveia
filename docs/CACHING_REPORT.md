@@ -246,6 +246,8 @@ Cuesta lo mismo que el listado (~90 ms), pero se pide una vez cada vez que se el
 
 ### 6.4 Todo lo que vive en TinyDB (incidencias y proveedores)
 
+> **Actualización (PR 6, 2026-12-03):** incidencias y proveedores pasaron a Supabase. El listado del gestor ya filtra, cuenta y pagina en la base. No se volvió a medir con el middleware; las cifras de esta sección son las de TinyDB.
+
 Con volumen, `GET /incidents` cuesta 234 ms, `/incidents/summary` 43 ms y `/suppliers` 33 ms: cumplirían los umbrales. Se descartaron porque **la caché ocultaría la causa en lugar de resolverla**:
 
 - **La causa es el almacenamiento, no cada endpoint.** TinyDB vuelve a leer y parsear los 5,2 MB del archivo en cada consulta. Por eso los 15 proveedores, que no crecieron, pasaron de 2,4 a 33 ms. Habría que cachear cada lectura de cada dominio para tapar un único problema.
@@ -271,7 +273,7 @@ Con volumen, `GET /incidents` cuesta 234 ms, `/incidents/summary` 43 ms y `/supp
   1. **Redis compartido.** Todos los workers ven la misma caché, y una invalidación los alcanza a todos. Es la evolución natural.
   2. **`LISTEN/NOTIFY` de PostgreSQL.** Con triggers en las tres tablas, cubriría también los scripts y el panel de Supabase. Requiere migraciones (hoy solo hay `create_all`) y una conexión directa: el pooler de transacciones no admite `LISTEN`.
   3. **Validar contra una marca de versión barata** (por ejemplo, el id máximo de las órdenes): solo compensa en `/orders` (90 ms frente a 1,3 s). En `/products` anula la ganancia, porque su coste ya es ese viaje.
-- **Migrar TinyDB a PostgreSQL** (§6.4) y volver a medir.
+- **Migrar TinyDB a PostgreSQL** (§6.4) y volver a medir. La migración se hizo en el PR 6; falta volver a medir.
 - **Profiler de React:** el beneficio del `useMemo` está estimado con mediciones del cálculo, no con un perfil de renders en React DevTools.
 
 **Cambio posterior (cola de tareas, ticket #DEV-55, 2026-11-25).** El reporte técnico de telemetría, posterior a este informe, tenía su propia caché en memoria de 60 s por combinación de parámetros (`report_cache`, con `X-Cache`). Al convertirse en tarea asíncrona (`POST /telemetry/report` → `202` y `GET /tasks/{task_id}`), esa caché se retira: la sustituye la deduplicación en Redis, que con la misma clave (los parámetros recibidos, `now` para el que falte) devuelve el mismo `task_id` mientras la tarea vive y 60 s después de terminar bien. Es la primera pieza compartida entre procesos, en la línea de la opción 1 de arriba. Las cachés del inventario, de los locales y del reporte semanal no cambian. Detalle en `services/brasaland-api/README.md`, sección "Telemetry technical report".
