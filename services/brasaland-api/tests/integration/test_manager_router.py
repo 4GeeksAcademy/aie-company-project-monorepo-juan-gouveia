@@ -250,17 +250,33 @@ def test_summary_counts_by_status_category_origin_and_branch(api):
 
 
 class BrokenRepository:
-    def list(self, **_filters):
+    def page(self, **_filters):
         raise RuntimeError("detalle interno /ruta/secreta.py línea 42")
 
 
 def test_unexpected_error_is_500_with_a_generic_message(auth_headers):
     app.dependency_overrides[get_incident_repository] = BrokenRepository
-    with TestClient(app, headers=auth_headers, raise_server_exceptions=False) as api:
-        response = api.get(URL)
+    try:
+        with TestClient(app, headers=auth_headers, raise_server_exceptions=False) as api:
+            response = api.get(URL)
+    finally:
+        app.dependency_overrides.pop(get_incident_repository, None)
     assert response.status_code == 500
     assert response.json() == {"error": {"code": "internal_error", "message": INTERNAL_ERROR_MESSAGE}}
     assert "secreta" not in response.text and "Traceback" not in response.text
+
+
+def test_a_missing_table_is_a_503_without_details(auth_headers, inventory_engine, caplog):
+    from app.domains.incidents.database import INCIDENTS_METADATA
+
+    with TestClient(app, headers=auth_headers) as api:
+        INCIDENTS_METADATA.drop_all(inventory_engine)
+        response = api.get(URL)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "incidents_unavailable"
+    assert "009_suppliers_incidents.sql" in caplog.text
+    assert "incident_seed_log" not in response.text
 
 
 def test_other_domains_keep_422_for_validation_errors(api):

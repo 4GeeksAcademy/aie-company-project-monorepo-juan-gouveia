@@ -10,7 +10,7 @@ Qué carga (con una semilla aleatoria fija: dos ejecuciones generan los mismos d
   son entregas semanales de los proveedores reales del directorio (mismo país y categoría
   equivalente); las salidas son consumos diarios y alguna merma. Se simulan en orden cronológico,
   así que ninguna salida deja el stock en negativo.
-- **Incidencias (TinyDB):** 10 000 incidencias de los últimos 12 meses en las 15 sedes, con
+- **Incidencias (Supabase, desde el PR 6):** 10 000 incidencias de los últimos 12 meses en las 15 sedes, con
   categoría, origen, título y descripción coherentes entre sí. Las antiguas están casi todas
   resueltas o descartadas; las recientes, abiertas o en curso.
 
@@ -22,8 +22,8 @@ Marcas para poder retirarlo todo con --clear sin tocar los datos reales:
 Convención solo de esta semilla: los locales 1–9 son de Colombia y los 10–14 de Estados Unidos
 (9 y 5 sedes, como en el gestor de incidencias). El inventario todavía no asocia locales a países.
 
-Ejecutarlo con la API parada: las incidencias se escriben en bloque en brasaland-db.json, y la API
-no protege ese archivo frente a escrituras de otro proceso.
+Desde el PR 6, proveedores e incidencias están en Supabase (migración 009), así que se puede ejecutar
+con la API arrancada: cada bloque se escribe en una transacción.
 """
 
 import argparse
@@ -37,15 +37,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "services" / "brasaland-api"))
 
 from sqlmodel import Session, col, delete, func, select
-from tinydb import Query, TinyDB
-from tinydb.table import Document
 
 from app.core.database import get_engine, init_db
-from app.core.storage import get_brasaland_db_path, open_db
-from app.domains.incidents.incident_repository import INCIDENTS_TABLE, SEED_LOG_TABLE
+from app.domains.incidents.database import IncidentRow, IncidentSeedLogRow
 from app.domains.incidents.models import Branch, IncidentCategory, IncidentOrigin, IncidentRecord, IncidentStatus
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
 from app.domains.inventory.seed import find_seed_user_uuid
+from app.domains.suppliers.database import SupplierRow
 from app.domains.users.database import AuthStore, get_auth_db_path
 
 SKU_PREFIX = "VOL-"
@@ -128,18 +126,18 @@ class InventoryResult:
     exits: int
 
 
-def supplier_names(db: TinyDB) -> dict[tuple[str, str], list[str]]:
+def supplier_names(session: Session) -> dict[tuple[str, str], list[str]]:
     """Proveedores del directorio por (país del inventario, categoría del inventario).
 
     Se usan todos, también los suspendidos: el histórico incluye entregas de antes de la suspensión.
     """
-    suppliers = db.table("suppliers", cache_size=0).all()
+    suppliers = session.exec(select(SupplierRow)).all()
     names: dict[tuple[str, str], list[str]] = {}
     for country, supplier_country in SUPPLIER_COUNTRY.items():
         for category, supplier_category in SUPPLIER_CATEGORY.items():
             names[(country, category)] = sorted(
-                s["name"] for s in suppliers
-                if s["country"] == supplier_country and supplier_category in s["categories"]
+                s.name for s in suppliers
+                if s.country == supplier_country and supplier_category in s.categories
             )
     return names
 
@@ -335,36 +333,36 @@ def build_incidents(rng: random.Random, count: int, now: datetime) -> list[tuple
     return incidents
 
 
-def seed_incidents(db: TinyDB, incidents: list[tuple[IncidentRecord, datetime]]) -> int | None:
-    """Inserta en bloque (una sola escritura del archivo por tabla). None si ya estaban cargadas."""
-    table = db.table(INCIDENTS_TABLE, cache_size=0)
-    seed_log = db.table(SEED_LOG_TABLE, cache_size=0)
-    if seed_log.contains(Query().source_id.test(lambda value: value.startswith(SOURCE_PREFIX))):
+def seed_incidents(session: Session, incidents: list[tuple[IncidentRecord, datetime]]) -> int | None:
+    """Inserta en bloque, en una transacción. None si ya estaban cargadas."""
+    marked = select(IncidentSeedLogRow).where(col(IncidentSeedLogRow.source_id).startswith(SOURCE_PREFIX))
+    if session.exec(marked).first() is not None:
         return None
-    next_id = max((document.doc_id for document in table.all()), default=0) + 1
-    next_log_id = max((document.doc_id for document in seed_log.all()), default=0) + 1
-    documents, log_documents = [], []
-    for offset, (record, created_at) in enumerate(incidents):
-        data = record.model_dump(mode="json")
-        data["created_at"] = data["updated_at"] = created_at.isoformat()
-        documents.append(Document(data, doc_id=next_id + offset))
-        log_documents.append(Document(
-            {"source_id": f"{SOURCE_PREFIX}{offset + 1:06d}", "incident_id": next_id + offset},
-            doc_id=next_log_id + offset,
-        ))
-    table.insert_multiple(documents)
-    seed_log.insert_multiple(log_documents)
-    return len(documents)
+    rows = []
+    for record, created_at in incidents:
+        rows.append(IncidentRow(**record.model_dump(mode="json"), created_at=created_at, updated_at=created_at))
+    session.add_all(rows)
+    # Los IDs los asigna la base; el log se escribe después, con ellos.
+    session.flush()
+    session.add_all(
+        IncidentSeedLogRow(source_id=f"{SOURCE_PREFIX}{offset + 1:06d}", incident_id=row.id)
+        for offset, row in enumerate(rows)
+    )
+    session.commit()
+    return len(rows)
 
 
-def clear_incidents(db: TinyDB) -> int:
+def clear_incidents(session: Session) -> int:
     """Borra las incidencias anotadas con `VOL-…` en el log y sus anotaciones."""
-    seed_log = db.table(SEED_LOG_TABLE, cache_size=0)
-    marked = seed_log.search(Query().source_id.test(lambda value: value.startswith(SOURCE_PREFIX)))
-    ids = [document["incident_id"] for document in marked]
+    marked = session.exec(
+        select(IncidentSeedLogRow).where(col(IncidentSeedLogRow.source_id).startswith(SOURCE_PREFIX))
+    ).all()
+    ids = [row.incident_id for row in marked]
     if ids:
-        db.table(INCIDENTS_TABLE, cache_size=0).remove(doc_ids=ids)
-        seed_log.remove(doc_ids=[document.doc_id for document in marked])
+        # Primero el log (su clave foránea apunta a la incidencia) y después las incidencias.
+        session.exec(delete(IncidentSeedLogRow).where(col(IncidentSeedLogRow.source_id).startswith(SOURCE_PREFIX)))
+        session.exec(delete(IncidentRow).where(col(IncidentRow.id).in_(ids)))
+        session.commit()
     return len(ids)
 
 
@@ -376,44 +374,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clear", action="store_true", help="retira todo lo cargado por este script")
     args = parser.parse_args(argv)
 
-    db_path = get_brasaland_db_path()
-    db = open_db(db_path)
     engine = get_engine()
-    try:
-        if args.clear:
-            with Session(engine) as session:
-                ingredients = clear_inventory(session)
-            incidents = clear_incidents(db)
-            print(f"Retirados {ingredients} ingredientes VOL- (con sus órdenes) y {incidents} incidencias de {db_path}.")
-            return 0
-
-        store = AuthStore.from_path(get_auth_db_path())
-        try:
-            user_uuid = find_seed_user_uuid(store)
-        finally:
-            store.close()
-        if user_uuid is None:
-            print("Error: no hay ningún administrador activo (ejecuta `uv run create-admin`).", file=sys.stderr)
-            return 1
-
-        rng = random.Random(RANDOM_SEED)
-        now = datetime.now(UTC).replace(second=0, microsecond=0)
-        init_db(engine)
+    if args.clear:
         with Session(engine) as session:
-            inventory = seed_inventory(session, build_inventory(rng, supplier_names(db), user_uuid, now))
-        if inventory is None:
-            print("Inventario: ya había ingredientes VOL-, no se insertó nada.")
-        else:
-            print(f"Inventario: {inventory.ingredients} ingredientes, {inventory.entries} entradas y {inventory.exits} salidas.")
-
-        inserted = seed_incidents(db, build_incidents(rng, INCIDENT_COUNT, now))
-        if inserted is None:
-            print("Incidencias: ya estaban cargadas, no se insertó nada.")
-        else:
-            print(f"Incidencias: {inserted} insertadas en {db_path}.")
+            ingredients = clear_inventory(session)
+            incidents = clear_incidents(session)
+        print(f"Retirados {ingredients} ingredientes VOL- (con sus órdenes) y {incidents} incidencias VOL-.")
         return 0
+
+    store = AuthStore.from_path(get_auth_db_path())
+    try:
+        user_uuid = find_seed_user_uuid(store)
     finally:
-        db.close()
+        store.close()
+    if user_uuid is None:
+        print("Error: no hay ningún administrador activo (ejecuta `uv run create-admin`).", file=sys.stderr)
+        return 1
+
+    rng = random.Random(RANDOM_SEED)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    init_db(engine)
+    with Session(engine) as session:
+        inventory = seed_inventory(session, build_inventory(rng, supplier_names(session), user_uuid, now))
+    if inventory is None:
+        print("Inventario: ya había ingredientes VOL-, no se insertó nada.")
+    else:
+        print(f"Inventario: {inventory.ingredients} ingredientes, {inventory.entries} entradas y {inventory.exits} salidas.")
+
+    with Session(engine) as session:
+        inserted = seed_incidents(session, build_incidents(rng, INCIDENT_COUNT, now))
+    if inserted is None:
+        print("Incidencias: ya estaban cargadas, no se insertó nada.")
+    else:
+        print(f"Incidencias: {inserted} insertadas.")
+    return 0
 
 
 if __name__ == "__main__":

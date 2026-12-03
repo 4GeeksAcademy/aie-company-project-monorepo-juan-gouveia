@@ -3,11 +3,11 @@
 La API mantiene dos conexiones de base de datos a la vez, cada una con su responsabilidad:
 
 - **TinyDB** (sin cambios): usuarios, perfiles y autenticación en `storage/auth-db.json`
-  (`app/domains/users/database.py`), y proveedores e incidencias en `storage/brasaland-db.json`
-  (`app/core/storage.py`). Las consultas de usuario (`get_current_user`) van siempre ahí.
-- **Supabase** (este módulo): las entidades de inventario del Hito 5 (`Ingredient`,
-  `IngredientEntry` e `IngredientExit`). Ninguna tabla de usuarios se replica aquí: las órdenes solo
-  guardan el `user_uuid` del usuario de TinyDB.
+  (`app/domains/users/database.py`). Las consultas de usuario (`get_current_user`) van siempre ahí.
+- **Supabase** (este módulo): el inventario del Hito 5 (`Ingredient`, `IngredientEntry` e
+  `IngredientExit`) y las tablas de las migraciones (locales, mínimos, telemetría y, desde el PR 6,
+  proveedores e incidencias). Ninguna tabla de usuarios se replica aquí: las filas solo guardan el
+  `user_uuid` del usuario de TinyDB.
 
 La cadena de conexión se lee de `DATABASE_URL` (en local, desde `.env`; ver `.env.example`). Nunca
 se escribe en el código. Sin ella, la API no arranca.

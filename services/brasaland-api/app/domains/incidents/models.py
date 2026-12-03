@@ -2,7 +2,7 @@
 
 Los nombres de campos, categorías, estados, orígenes y sedes son exactamente los del briefing
 ("Gestor de Incidencias Centralizado"). FastAPI valida con estos modelos antes de ejecutar el
-endpoint, así que una entrada inválida no llega a TinyDB.
+endpoint, así que una entrada inválida no llega a la base.
 
 El analizador del CSV (service.py y schemas.py) usa otro esquema, el del sistema legacy
 (`OPEN`/`CLOSED`, `CUSTOMER_COMPLAINT`…); el seed lo transforma a este modelo.

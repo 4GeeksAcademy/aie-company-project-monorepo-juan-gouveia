@@ -10,7 +10,7 @@ from app.core.database import get_engine, init_db
 from app.core.email import EmailMessage, get_email_sender
 from app.core.security import create_access_token
 from app.domains.incidents.database import INCIDENTS_METADATA
-from app.domains.incidents.dependencies import get_incident_repository, get_repository
+from app.domains.incidents.dependencies import get_repository
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.repository import LastAnalysisRepository
 from app.domains.inventory.cache import invalidate_inventory
@@ -84,14 +84,13 @@ def supplier_repository(inventory_engine):
     return SupplierRepository(inventory_engine)
 
 
-@pytest.fixture(autouse=True)
-def incident_repository(tmp_path):
-    """Gestor de incidencias sobre una base TinyDB temporal: ninguna prueba toca storage/brasaland-db.json."""
-    repository = IncidentRepository.from_path(tmp_path / "incidents-test.json")
-    app.dependency_overrides[get_incident_repository] = lambda: repository
-    yield repository
-    app.dependency_overrides.pop(get_incident_repository, None)
-    repository.close()
+@pytest.fixture
+def incident_repository(inventory_engine):
+    """Gestor de incidencias sobre la base SQLite temporal de `inventory_engine` (tablas de la 009).
+
+    La API usa la misma base: `get_incident_repository` se construye con `get_engine`.
+    """
+    return IncidentRepository(inventory_engine)
 
 
 @pytest.fixture(autouse=True)

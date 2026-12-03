@@ -2,7 +2,7 @@
 
 Los nombres de campos, países, monedas, categorías y estados son exactamente los del briefing.
 FastAPI valida con estos modelos antes de ejecutar el endpoint, así que una entrada inválida
-recibe un 422 sin llegar a TinyDB.
+recibe un 422 sin llegar a la base.
 """
 
 from datetime import datetime
@@ -110,5 +110,5 @@ class StatusUpdate(BaseModel):
 class Supplier(SupplierBase):
     """Proveedor tal como lo devuelve la API."""
 
-    id: int = Field(description="ID asignado por TinyDB")
+    id: int = Field(description="ID asignado por la base (los proveedores copiados de TinyDB conservan el suyo)")
     updated_at: datetime = Field(description="Timestamp (UTC) de la última actualización de tarifa")
