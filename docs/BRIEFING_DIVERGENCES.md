@@ -34,6 +34,8 @@ Registro de cada punto en que la implementación se aparta de un briefing o de l
 21. [Pipeline a producción: subflows, tests y dashboard](#pipeline-a-producción-subflows-tests-y-dashboard) (enunciado de la Parte 3, rama `feature/pipeline-production`)
 22. [Script nocturno de telemetría](#script-nocturno-de-telemetría) (ticket #DEV-53, rama `feature/nightly-export`)
 23. [Cola de tareas asíncronas](#cola-de-tareas-asíncronas) (ticket #DEV-55, rama `feature/async-tasks`)
+24. [Stock y mínimos por local (PR 5)](#stock-y-mínimos-por-local-pr-5) (brechas B3 y B10 del plan de telemetría, rama `feature/stock-by-location`)
+25. [TinyDB a Supabase (PR 6)](#tinydb-a-supabase-pr-6) (proveedores e incidencias en Supabase, unión con el inventario y huecos de Compras, rama `feature/tinydb-to-supabase`)
 
 ---
 
@@ -134,6 +136,8 @@ Todo lo de esta tabla se ejecutó el 3 de noviembre de 2026 con el CSV del brief
 ## Directorio de proveedores
 
 El modelo, las categorías, los estados y los 15 proveedores del seeder coinciden exactamente con el briefing; las pruebas lo comprueban campo a campo. Las diferencias son de ubicación, rutas y decisiones de funcionamiento, y cada una tiene un motivo. Cubre la API (FastAPI + TinyDB + Pydantic) y la página del backoffice.
+
+> **Desde el PR 6** el directorio se guarda en Supabase, con historial de tarifas. Lo que cambia respecto de esta sección está en [TinyDB a Supabase (PR 6)](#tinydb-a-supabase-pr-6).
 
 | Qué | Consigna o briefing | Implementación | Motivo principal |
 | --- | --- | --- | --- |
@@ -470,7 +474,11 @@ Ejecutado el 6 y el 8 de noviembre de 2026, con la API y el backoffice en local 
 
 ## Gestor de incidencias centralizado
 
-Registro y seguimiento de incidencias desde el backoffice, con el histórico del analizador cargado como seed. Coinciden exactamente con el briefing:
+Registro y seguimiento de incidencias desde el backoffice, con el histórico del analizador cargado como seed.
+
+> **Desde el PR 6** las incidencias se guardan en Supabase. Lo que cambia respecto de esta sección está en [TinyDB a Supabase (PR 6)](#tinydb-a-supabase-pr-6).
+
+Coinciden exactamente con el briefing:
 
 - los campos del modelo (`id`, `title`, `description`, `category`, `status`, `origin`, `branch`, `created_at`, `updated_at`) y todos sus valores permitidos: 8 categorías, 4 estados, 3 orígenes y 15 sedes, con los nombres para mostrar del briefing;
 - el ciclo de vida (`open → in_progress | discarded`, `in_progress → resolved | discarded`; `resolved` y `discarded` finales);
@@ -933,7 +941,7 @@ Estas decisiones no se apartan de la consigna, pero concretan lo que no especifi
 | El stock de la salida se pide a la API al elegir el ingrediente (`GET /products/{id}`) y se descartan las respuestas atrasadas | "De forma reactiva, antes de introducir la cantidad" | Se refresca tras cada envío, no en tiempo real |
 | La advertencia de cantidad excesiva no bloquea el envío | Es una ayuda de UX: el stock puede haber cambiado y la regla real la aplica la API | — |
 | El 400 `insufficient_stock` se coloca en el campo de cantidad (`exitErrorsFromApi`) y el aviso general remite a él | "Inline, junto al campo de cantidad" | — |
-| El proveedor de la entrada se elige de una lista: los proveedores activos del directorio con el país y la categoría equivalente del ingrediente (`lib/inventory-suppliers.ts`: `meat`→`carne`, `produce`→`verduras_y_hortalizas`, `sauce`→`salsas_y_condimentos`, `beverage`→`bebidas`, `packaging`→`packaging`, `cleaning`→`productos_limpieza`; `CO`→`Colombia`, `US`→`USA`). Se sigue enviando `supplier_name` con su nombre. Sin proveedores activos, un aviso enlaza al directorio y no hay texto libre (decisión del desarrollador, 16 de noviembre) | Evita nombres escritos de varias formas y deja el historial agrupable por proveedor, sin cambiar el contrato del briefing (`supplier_name` es texto) | El vínculo solo existe en la interfaz: la API acepta cualquier nombre, y no puede haber clave foránea porque los proveedores están en TinyDB y el inventario en Supabase. Si se renombra un proveedor, las entradas antiguas conservan el nombre anterior. Si cambian las categorías de alguno de los dos briefings, hay que actualizar la tabla de equivalencias |
+| El proveedor de la entrada se elige de una lista: los proveedores activos del directorio con el país y la categoría equivalente del ingrediente (`lib/inventory-suppliers.ts`: `meat`→`carne`, `produce`→`verduras_y_hortalizas`, `sauce`→`salsas_y_condimentos`, `beverage`→`bebidas`, `packaging`→`packaging`, `cleaning`→`productos_limpieza`; `CO`→`Colombia`, `US`→`USA`). Se sigue enviando `supplier_name` con su nombre. Sin proveedores activos, un aviso enlaza al directorio y no hay texto libre (decisión del desarrollador, 16 de noviembre) | Evita nombres escritos de varias formas y deja el historial agrupable por proveedor, sin cambiar el contrato del briefing (`supplier_name` es texto) | El vínculo solo existe en la interfaz: la API acepta cualquier nombre, y no puede haber clave foránea porque los proveedores están en TinyDB y el inventario en Supabase (resuelto en el PR 6: `supplier_id`, ver [TinyDB a Supabase](#tinydb-a-supabase-pr-6)). Si se renombra un proveedor, las entradas antiguas conservan el nombre anterior. Si cambian las categorías de alguno de los dos briefings, hay que actualizar la tabla de equivalencias |
 | Pestañas del inventario en dos líneas de dos en móvil y en una línea desde `sm` | En una sola fila desplazable, "Historial de órdenes" quedaba fuera de la vista | — |
 | Tras una entrada se limpia el formulario (conserva el ingrediente del enlace); tras una salida solo se limpia la cantidad y se refresca el stock | Registrar varias salidas seguidas del mismo ingrediente es lo habitual | — |
 | El historial junta entradas y salidas de la más reciente a la más antigua, con "+ Entrada" en verde y "− Salida" en rojo | La API las devuelve en dos listas; la consigna pide distinguirlas | Sin filtros ni paginación |
@@ -2188,3 +2196,75 @@ El briefing no restringe quién registra órdenes. Con el registro abierto (ries
 | Permisos por local | ✅ | `test_account_location.py`, `test_inventory_minimums.py` |
 | Guarda de serialización | ✅ | 45 operaciones auditadas |
 | Navegador y telemetría en vivo | ✅ | Prueba del desarrollador con un admin, un gerente con local y un usuario sin local (2026-12-02). Una salida de 30 kg en Medellín Centro con mínimo configurado de 10 kg (35 → 5) llegó a `telemetry_events` como `stock_threshold_triggered` 2.0.0 con `threshold_source: configured`; la salida rechazada en Laureles, como `outbound_order_rejected` 1.1.0 con el stock del local |
+
+## TinyDB a Supabase (PR 6)
+
+Rama `feature/tinydb-to-supabase` (2026-12-03). Decisiones del desarrollador D1–D5 en `memory-bank/progress.md`. El directorio de proveedores (milestone 09) y el gestor de incidencias guardaban sus datos en TinyDB, como pedían sus consignas, y la API lo declaraba provisional "hasta que exista Postgres con ORM". El Hito 5 trajo Supabase con SQLModel para el inventario y pidió dejar intacta la configuración TinyDB de la autenticación ([Gestión de inventario con ORM](#gestión-de-inventario-con-orm)). Este PR lleva a Supabase los dos dominios de negocio que seguían en TinyDB, une las entradas del inventario con el directorio y, con eso, cubre dos huecos de Compras que describe `CONTEXT.md`.
+
+Los nombres de campos, categorías, estados y valores de los dos briefings no cambian: las tablas de la migración 009 los repiten como restricciones `CHECK`, y las pruebas de cada dominio siguen pasando sin tocar sus valores esperados.
+
+| Tema | Consigna o briefing | Implementación | Motivo |
+| --- | --- | --- | --- |
+| Almacén del directorio | TinyDB (`database.py` "inicialización de TinyDB") | Tablas `suppliers` y `supplier_rate_history` de Supabase | Un solo almacén para los datos de negocio, con claves foráneas hacia el inventario |
+| `id` del proveedor | "ID asignado por TinyDB" | Lo asigna Postgres (`GENERATED BY DEFAULT AS IDENTITY`); los copiados conservan el de TinyDB | La telemetría y las alertas de precio ya guardadas apuntan a esos IDs |
+| Almacén del gestor | "Reutiliza la base de datos" (la TinyDB de proveedores) | Tablas `incidents` e `incident_seed_log` de Supabase | Sigue compartiendo base con los proveedores, que ahora es Supabase |
+| `id` de la incidencia | `doc_id` de TinyDB | Lo asigna Postgres; las copiadas conservan el suyo | Mismos IDs en el backoffice y en el log del seed |
+| Cómo se crean las tablas | — | Solo la migración `009_suppliers_incidents.sql`, con RLS; la API no las crea | Ninguna tabla sin RLS, como las migraciones 002–008 (D2) |
+| Comandos | `uv run seed` y `python scripts/seed_incidents.py` | Los mismos, con `--env-file` para leer `DATABASE_URL` | Escriben en Supabase |
+| Entradas del inventario (Hito 5) | `supplier_name` (texto) | Se conserva, y se añade `supplier_id` (FK que puede ir vacía), también en las respuestas | Unir cada entrada con su proveedor (D4) |
+| Rutas | 6 de `/suppliers` | 7 de `/suppliers` (más `GET /{id}/rate-history`) y `GET /purchases` | Historial de precios y compras consolidadas (D4) |
+| Autenticación | TinyDB | Sin cambios: `storage/auth-db.json` | La consigna del Hito 5 pide dejarla intacta |
+
+### 1. Por qué ahora
+
+TinyDB reescribe el archivo entero en cada escritura y vuelve a leerlo en cada consulta. Con el volumen de la tarea de caching, los 15 proveedores tardaban 33 ms solo por compartir archivo con 10 097 incidencias ([`docs/CACHING_REPORT.md`](./CACHING_REPORT.md), §6.4), y el listado paginado del gestor seguía leyendo todas las incidencias para devolver 50. Tampoco podía haber clave foránea entre las entradas del inventario (Supabase) y el directorio (TinyDB), un límite anotado en [Inventario en el backoffice](#inventario-en-el-backoffice). Con todo en Supabase, el listado filtra, cuenta y pagina en la base, el cambio de estado bloquea la fila, y `supplier_id` es una FK de verdad.
+
+### 2. Copia con los mismos IDs (D3)
+
+`uv run --env-file .env copy-tinydb` copia proveedores, incidencias e `incident_seed_log` desde `storage/brasaland-db.json`. Conserva IDs y fechas, ajusta las secuencias, valida cada registro con los modelos de la API antes de escribir (si alguno falla, no escribe nada) y es idempotente. El desarrollador aplicó la migración 009 y ejecutó la copia el 2026-12-03 (15 proveedores, 97 incidencias y 96 filas del log del seed), y después movió el JSON a `storage/backups/brasaland-db.2026-12-03-antes-de-supabase.json`. La API ya no lo lee.
+
+**Coste:** quien clone el repositorio necesita aplicar la 009 antes de arrancar la API; sin ella, proveedores e incidencias responden 503 y el log pide la migración.
+
+### 3. `supplier_id` en las entradas (D4)
+
+El briefing del Hito 5 define `supplier_name` como texto, y se mantiene con su validación. La API añade `supplier_id`: el proveedor del directorio cuyo nombre coincide sin distinguir mayúsculas ni espacios extremos, o `null` si no está. Lo resuelve al registrar la entrada; `copy-tinydb`, `seed-inventory` y `scripts/seed_volume.py` rellenan las anteriores. Es una FK con `ON DELETE SET NULL`: borrar un proveedor no borra sus entradas. El cliente no lo envía, así que el contrato de entrada del briefing no cambia; la respuesta y el listado de órdenes lo incluyen.
+
+### 4. Huecos de Compras que cubre
+
+`CONTEXT.md` describe que Lucía "se entera de los cambios en el precio de las materias primas cuando llega la factura", que "no existe ningún dato consolidado de compras a nivel de cadena", y que Compras necesita "una plataforma de gestión de proveedores con historial de precios y alertas, y visibilidad consolidada de compras".
+
+| Necesidad de `CONTEXT.md` | Antes del PR 6 | Con el PR 6 |
+| --- | --- | --- |
+| Historial de precios | `updated_at` guardaba solo la fecha de la última tarifa | `supplier_rate_history`: cada alta y cada `PATCH /rate`, con quién la registró (`GET /suppliers/{id}/rate-history`); en `/proveedores`, el detalle de cada proveedor |
+| Alertas de precio | Cubiertas en el PR 4 (`GET /inventory/price-alerts`), por nombre de proveedor | Sin cambios; ahora las entradas también llevan el `supplier_id` del directorio |
+| Visibilidad consolidada de compras en ambos mercados | No existía | `GET /purchases`: gasto por proveedor y moneda en un período, con las entradas del inventario; en `/proveedores`, "Compras consolidadas" |
+
+**Límites:** no hay conversión de moneda (COP y USD se muestran por separado, como en el reporte semanal); el historial empieza con la copia, porque TinyDB solo guardaba la tarifa vigente; y las compras dependen de que las entradas registren el coste (las anteriores a la brecha B5 se cuentan aparte, sin gasto).
+
+### 5. Las compras son del dominio `procurement`
+
+La propuesta de arquitectura (2.7) preveía que, al abordar el historial de precios y las compras, `suppliers/` pasaría a ser la base de `procurement/`. Las compras consolidadas viven en `app/domains/procurement/`, sin tablas propias, y piden las entradas agrupadas a `inventory.service` y los nombres a `suppliers.service`. El historial de tarifas se queda en `suppliers/`, porque es su tabla. Una primera versión las ponía en `suppliers/`, que escribía en una tabla de `inventory` y lo importaba mientras `inventory` importaba `suppliers`: incumplía las reglas 1, 2 y 4 de la sección 2.5. Se corrigió antes de cerrar el PR, y `tests/core/test_domain_boundaries.py` lo comprueba.
+
+Las URLs siguen la sección 3.1 de la propuesta, que las nombra por recurso: `GET /api/v1/purchases`, no `/procurement/purchases`. El historial es `GET /suppliers/{id}/rate-history` y no el `/suppliers/{id}/prices` que la propuesta preveía para `procurement`, porque el briefing del directorio habla de tarifas (`rate_per_unit`, `PATCH /rate`).
+
+### 6. Comandos con `--env-file`
+
+`uv run seed` del briefing del directorio y `scripts/seed_incidents.py` siguen existiendo, pero ahora escriben en Supabase y necesitan `DATABASE_URL`: `uv run --env-file .env seed` y `uv run --project services/brasaland-api --env-file services/brasaland-api/.env python scripts/seed_incidents.py`. Sin el archivo, terminan con código 1 y dicen qué falta. Los resultados esperados del briefing (15 proveedores; 96 incidencias con sus totales por estado y categoría) no cambian.
+
+### 7. Lo que queda como registro
+
+Las verificaciones de las secciones [Directorio de proveedores](#directorio-de-proveedores) y [Gestor de incidencias centralizado](#gestor-de-incidencias-centralizado) se hicieron sobre TinyDB y se conservan tal cual, con su fecha. `BRASALAND_DB_PATH` ya no existe.
+
+### Verificación
+
+| Criterio | Cumplimiento | Evidencia |
+| --- | --- | --- |
+| Valores exactos de los briefings | ✅ | Las pruebas de modelos de proveedores e incidencias, sin cambios en sus valores esperados; las restricciones `CHECK` de la 009 repiten las listas (`tests/core/test_migrations.py` lo comprueba) |
+| Copia sin pérdidas e idempotente | ✅ | `tests/core/test_copy_tinydb.py`; con el JSON real sobre un SQLite temporal, dos ejecuciones (la segunda sin copias nuevas); en Supabase, 15 / 97 / 96 (ejecución del desarrollador) |
+| Tablas solo por migración, con RLS | ✅ | `tests/core/test_migrations.py`; la 009 aplicada en Supabase por el desarrollador, con sus consultas de comprobación (5 tablas con RLS, ningún permiso para `anon` ni `authenticated`) |
+| Sin la migración, 503 y aviso en el log | ✅ | Pruebas de 503 de proveedores e incidencias |
+| `supplier_id` en las entradas | ✅ | `tests/integration/test_supplier_purchases.py` (resolución, relleno idempotente, desconocido en `null`) |
+| Historial de tarifas con autor | ✅ | `test_supplier_purchases.py`; en el navegador, el cambio de tarifa sale arriba con el nombre de quien lo hizo (prueba del desarrollador, 2026-12-03) |
+| Compras consolidadas | ✅ | `test_supplier_purchases.py` (agrupación, sin coste, período, filtro, 422, 401); revisadas en `/proveedores` por el desarrollador |
+| Reglas de dependencia entre dominios | ✅ | `tests/core/test_domain_boundaries.py` |
+| Guarda de serialización | ✅ | 47 operaciones auditadas (S7 y P1 en `docs/serialization-audit.md`) |

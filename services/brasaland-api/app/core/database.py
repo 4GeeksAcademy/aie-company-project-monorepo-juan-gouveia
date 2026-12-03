@@ -3,11 +3,11 @@
 La API mantiene dos conexiones de base de datos a la vez, cada una con su responsabilidad:
 
 - **TinyDB** (sin cambios): usuarios, perfiles y autenticación en `storage/auth-db.json`
-  (`app/domains/users/database.py`), y proveedores e incidencias en `storage/brasaland-db.json`
-  (`app/core/storage.py`). Las consultas de usuario (`get_current_user`) van siempre ahí.
-- **Supabase** (este módulo): las entidades de inventario del Hito 5 (`Ingredient`,
-  `IngredientEntry` e `IngredientExit`). Ninguna tabla de usuarios se replica aquí: las órdenes solo
-  guardan el `user_uuid` del usuario de TinyDB.
+  (`app/domains/users/database.py`). Las consultas de usuario (`get_current_user`) van siempre ahí.
+- **Supabase** (este módulo): el inventario del Hito 5 (`Ingredient`, `IngredientEntry` e
+  `IngredientExit`) y las tablas de las migraciones (locales, mínimos, telemetría y, desde el PR 6,
+  proveedores e incidencias). Ninguna tabla de usuarios se replica aquí: las filas solo guardan el
+  `user_uuid` del usuario de TinyDB.
 
 La cadena de conexión se lee de `DATABASE_URL` (en local, desde `.env`; ver `.env.example`). Nunca
 se escribe en el código. Sin ella, la API no arranca.
@@ -85,3 +85,17 @@ def get_db(engine=Depends(get_engine)) -> Iterator[Session]:
     """
     with Session(engine) as session:
         yield session
+
+
+def describe_database_error(error: Exception, tables: tuple[str, ...]) -> tuple[str, bool]:
+    """Resume un fallo de la base sin el SQL: "Tipo: primera línea", y si falta alguna de `tables`.
+
+    Lo usan los dominios que pasaron de TinyDB a Supabase (PR 6) para registrar el fallo y, si falta la
+    tabla, pedir la migración en el log. El cliente solo recibe un 503 genérico.
+    """
+    driver_error = getattr(error, "orig", None) or error
+    detail = str(driver_error).strip()
+    first_line = detail.splitlines()[0] if detail else "sin detalle"
+    lowered = detail.lower()
+    missing = ("does not exist" in lowered or "no such table" in lowered) and any(table in lowered for table in tables)
+    return f"{type(driver_error).__name__}: {first_line}", missing

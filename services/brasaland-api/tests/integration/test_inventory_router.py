@@ -244,7 +244,8 @@ def test_orders_list_has_ingredient_data_and_only_schema_fields(api, headers, be
     }
     # Sin campos del modelo ORM (como la relación inversa `entries`) ni el ingrediente anidado:
     # solo la proyección plana del schema (docs/serialization-audit.md, D4).
-    assert set(entry) == common | {"supplier_name", "unit_cost"}
+    # supplier_id: unión con el directorio de proveedores (PR 6).
+    assert set(entry) == common | {"supplier_name", "supplier_id", "unit_cost"}
     assert set(exit_) == common | {"reason", "waste_reason"}
     assert (entry["unit_cost"], exit_["waste_reason"]) == (38500.0, "expired")
     assert (entry["ingredient_id"], entry["ingredient_name"], entry["ingredient_sku"], entry["ingredient_unit"]) == (

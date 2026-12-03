@@ -8,11 +8,11 @@ from pydantic import ValidationError
 from app.domains.suppliers.models import SupplierCreate
 from app.domains.suppliers.router import create_supplier, get_supplier
 from tests.helpers import raises_api_error
-from tests.suppliers.helpers import supplier_data
+from tests.suppliers.helpers import RECORDER, supplier_data
 
 
 def create(repository, **changes):
-    return create_supplier(SupplierCreate(**supplier_data(**changes)), repository=repository)
+    return create_supplier(SupplierCreate(**supplier_data(**changes)), repository=repository, recorded_by=RECORDER)
 
 
 def rejected_fields(**changes) -> list[tuple]:
@@ -76,8 +76,17 @@ def test_csu_x1_country_and_currency_must_match(country, currency):
         ({"id": 7}, "id"),
         ({"updated_at": "2026-01-01T00:00:00Z"}, "updated_at"),
     ],
-    ids=["tarifa-0", "tarifa-negativa", "tarifa-texto", "tarifa-nan", "tarifa-infinita",
-         "categorias-repetidas", "sin-categorias", "id", "updated_at"],
+    ids=[
+        "tarifa-0",
+        "tarifa-negativa",
+        "tarifa-texto",
+        "tarifa-nan",
+        "tarifa-infinita",
+        "categorias-repetidas",
+        "sin-categorias",
+        "id",
+        "updated_at",
+    ],
 )
 def test_csu_x2_invalid_rate_categories_or_system_fields_are_rejected(changes, field):
     assert rejected_fields(**changes) == [(field,)]

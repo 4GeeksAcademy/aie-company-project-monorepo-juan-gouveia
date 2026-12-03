@@ -1,7 +1,7 @@
 """Pruebas del seeder de volumen (scripts/seed_volume.py).
 
-No tocan Supabase ni el archivo real: el inventario usa un SQLite temporal y las incidencias un
-TinyDB temporal. Se ejecutan con el entorno de la API, desde la raíz del repositorio:
+No tocan Supabase: el inventario y las incidencias usan un SQLite temporal (las incidencias, con las
+tablas de la migración 009). Se ejecutan con el entorno de la API, desde la raíz del repositorio:
     uv run --project services/brasaland-api python -m unittest scripts/test_seed_volume.py
 """
 
@@ -19,7 +19,7 @@ from sqlmodel import Session, create_engine, func, select
 
 import seed_volume as seed
 from app.core.database import init_db
-from app.core.storage import open_db
+from app.domains.incidents.database import INCIDENTS_METADATA
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.models import IncidentCreate
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
@@ -125,14 +125,15 @@ class InventoryDatabaseTests(unittest.TestCase):
 class IncidentTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.path = Path(self.tmp.name) / "brasaland-db.json"
-        repository = IncidentRepository.from_path(self.path)
-        repository.create(IncidentCreate(
+        self.engine = create_engine(f"sqlite:///{Path(self.tmp.name) / 'incidents.db'}")
+        INCIDENTS_METADATA.create_all(self.engine)
+        self.repository = IncidentRepository(self.engine)
+        self.repository.create(IncidentCreate(
             title="Incidencia real", description="No debe tocarse", category="other", origin="internal", branch="central",
         ))
-        repository.close()
 
     def tearDown(self):
+        self.engine.dispose()
         self.tmp.cleanup()
 
     def build(self, count=500):
@@ -149,26 +150,15 @@ class IncidentTests(unittest.TestCase):
             self.assertIn(record.origin, seed.INCIDENT_TEMPLATES[record.category][1])
 
     def test_carga_en_bloque_es_idempotente_y_clear_respeta_las_reales(self):
-        db = open_db(self.path)
-        try:
-            self.assertEqual(seed.seed_incidents(db, self.build()), 500)
-            self.assertIsNone(seed.seed_incidents(db, self.build()))
-        finally:
-            db.close()
+        with Session(self.engine) as session:
+            self.assertEqual(seed.seed_incidents(session, self.build()), 500)
+            self.assertIsNone(seed.seed_incidents(session, self.build()))
+        self.assertEqual(self.repository.summary().total, 501)
 
-        repository = IncidentRepository.from_path(self.path)
-        self.assertEqual(repository.summary().total, 501)
-        repository.close()
-
-        db = open_db(self.path)
-        try:
-            self.assertEqual(seed.clear_incidents(db), 500)
-        finally:
-            db.close()
-        repository = IncidentRepository.from_path(self.path)
-        [remaining] = repository.list()
+        with Session(self.engine) as session:
+            self.assertEqual(seed.clear_incidents(session), 500)
+        [remaining] = self.repository.list()
         self.assertEqual(remaining.title, "Incidencia real")
-        repository.close()
 
 
 if __name__ == "__main__":

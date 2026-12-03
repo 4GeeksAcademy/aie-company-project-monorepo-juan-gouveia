@@ -1,6 +1,5 @@
-"""Repositorio TinyDB: filtros, nombres únicos, timestamp de tarifa y persistencia en disco."""
+"""Repositorio SQLModel (PR 6): filtros, nombres únicos, timestamp de tarifa y persistencia en la base."""
 
-import json
 from datetime import UTC, datetime
 
 import pytest
@@ -88,45 +87,27 @@ def test_delete_returns_supplier_and_ids_are_not_reused_while_higher_ids_exist(s
     assert seeded.create(new_supplier()).id == 16
 
 
-def test_data_persists_after_reopening_the_file(tmp_path):
-    path = tmp_path / "persist.json"
-    first = SupplierRepository.from_path(path)
-    seed(first)
-    first.update_rate(9, 7.1)
-    first.update_status(2, "suspended")
-    first.close()
+def test_data_persists_for_a_new_repository_on_the_same_database(supplier_repository, inventory_engine):
+    seed(supplier_repository)
+    supplier_repository.update_rate(9, 7.1)
+    supplier_repository.update_status(2, "suspended")
 
-    reopened = SupplierRepository.from_path(path)
-    try:
-        assert reopened.count() == 15
-        assert reopened.get(9).rate_per_unit == 7.1
-        assert reopened.get(2).status == "suspended"
-    finally:
-        reopened.close()
+    reopened = SupplierRepository(inventory_engine)
+    assert reopened.count() == 15
+    assert reopened.get(9).rate_per_unit == 7.1
+    assert reopened.get(2).status == "suspended"
 
 
-def test_file_is_readable_utf8_json(tmp_path):
-    path = tmp_path / "utf8.json"
-    repository = SupplierRepository.from_path(path)
-    seed(repository)
-    repository.close()
-
-    content = path.read_text(encoding="utf-8")
-    assert "Frigorífico Antioqueño" in content
-    assert len(json.loads(content)["suppliers"]) == 15
+def test_accents_are_stored_as_they_are(supplier_repository):
+    seed(supplier_repository)
+    assert supplier_repository.find_by_name("frigorífico antioqueño").name == "Frigorífico Antioqueño"
 
 
-def test_sees_inserts_made_by_another_process(tmp_path):
-    # Simula `uv run seed` con la API arrancada: dos instancias sobre el mismo archivo.
-    path = tmp_path / "shared.json"
-    api = SupplierRepository.from_path(path)
-    other = SupplierRepository.from_path(path)
-    try:
-        api.create(new_supplier(name="Primero"))
-        other.create(new_supplier(name="Segundo"))
-        third = api.create(new_supplier(name="Tercero"))
-        assert third.id == 3
-        assert [supplier.name for supplier in api.list()] == ["Primero", "Segundo", "Tercero"]
-    finally:
-        api.close()
-        other.close()
+def test_sees_inserts_made_by_another_process(supplier_repository, inventory_engine):
+    # Simula `uv run seed` con la API arrancada: dos repositorios sobre la misma base.
+    other = SupplierRepository(inventory_engine)
+    supplier_repository.create(new_supplier(name="Primero"))
+    other.create(new_supplier(name="Segundo"))
+    third = supplier_repository.create(new_supplier(name="Tercero"))
+    assert third.id == 3
+    assert [supplier.name for supplier in supplier_repository.list()] == ["Primero", "Segundo", "Tercero"]

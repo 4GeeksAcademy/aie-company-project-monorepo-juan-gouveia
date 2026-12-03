@@ -1,22 +1,34 @@
-"""Acceso a los proveedores guardados en TinyDB.
+"""Acceso a los proveedores guardados en Supabase (SQLModel, PR 6).
 
-Es la única pieza que conoce TinyDB: el router y el seeder trabajan con modelos Pydantic.
+Es la única pieza que conoce la base: el router y el seeder trabajan con modelos Pydantic. Hasta el
+PR 6 leía TinyDB; la interfaz pública no cambió, así que el router y el seed tampoco.
+
+Desde el PR 6 guarda también el historial de tarifas (`supplier_rate_history`): una fila en el alta y
+otra en cada cambio de tarifa, en la misma transacción que el proveedor.
+
+Cada operación abre su propia sesión y la cierra al terminar. Un fallo de la base (por ejemplo, la
+tabla no existe porque falta la migración 009) se convierte en `SuppliersUnavailable`, que el router
+responde con 503.
 """
 
 # Las anotaciones se evalúan en diferido: dentro de la clase, `list` es el método y no el tipo.
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
-from threading import RLock
+from typing import TYPE_CHECKING, TypeVar
 
-from tinydb import TinyDB
-from tinydb.table import Document
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlmodel import Session, col, func, select
 
-from app.core.storage import lock_for
-from app.domains.suppliers.database import SUPPLIERS_TABLE, open_db
-from app.domains.suppliers.exceptions import DuplicateSupplierError
-from app.domains.suppliers.models import Category, Country, Supplier, SupplierCreate, SupplierStatus
+from app.domains.suppliers.database import SupplierRateRow, SupplierRow
+from app.domains.suppliers.exceptions import DuplicateSupplierError, SuppliersUnavailable
+from app.domains.suppliers.models import Category, Country, RateChange, Supplier, SupplierCreate, SupplierStatus
+
+if TYPE_CHECKING:
+    from sqlalchemy import Engine
+
+T = TypeVar("T")
 
 
 def normalize_name(name: str) -> str:
@@ -28,102 +40,205 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class SupplierRepository:
-    def __init__(self, db: TinyDB, lock: RLock | None = None):
-        self._db = db
-        # Sin caché de consultas: así se ven también los cambios de `uv run seed` hechos desde otro proceso.
-        self._table = db.table(SUPPLIERS_TABLE, cache_size=0)
-        # TinyDB no es seguro entre hilos, y FastAPI ejecuta los endpoints síncronos en un pool.
-        # El bloqueo es el del archivo: lo comparte el gestor de incidencias, que escribe en el mismo.
-        self._lock = lock or RLock()
+def as_utc(value: datetime) -> datetime:
+    """SQLite (pruebas) devuelve las fechas sin zona; Postgres, con ella. La API responde siempre en UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
-    @classmethod
-    def from_path(cls, path: Path) -> SupplierRepository:
-        return cls(open_db(path), lock_for(path))
+
+class SupplierRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
 
     def close(self) -> None:
-        self._db.close()
+        """Nada que cerrar: cada operación cierra su sesión. Se conserva por compatibilidad con el seed."""
 
     # --- Lectura ---------------------------------------------------------------------------
 
     def list(self, country: Country | None = None, category: Category | None = None) -> list[Supplier]:
-        """Todos los proveedores, por ID; los filtros se combinan (por ejemplo, carne en USA)."""
-        with self._lock:
-            documents = self._table.all()
-        suppliers = [self._to_supplier(document) for document in documents]
-        if country is not None:
-            suppliers = [supplier for supplier in suppliers if supplier.country == country]
+        """Todos los proveedores, por ID; los filtros se combinan (por ejemplo, carne en USA).
+
+        La categoría se filtra después de leer: `categories` es una lista (jsonb) y el directorio
+        tiene unas decenas de proveedores.
+        """
+
+        def query(session: Session) -> list[Supplier]:
+            statement = select(SupplierRow).order_by(col(SupplierRow.id))
+            if country is not None:
+                statement = statement.where(col(SupplierRow.country) == Country(country).value)
+            return [self._to_supplier(row) for row in session.exec(statement).all()]
+
+        suppliers = self._run(query)
         if category is not None:
             suppliers = [supplier for supplier in suppliers if category in supplier.categories]
-        return sorted(suppliers, key=lambda supplier: supplier.id)
+        return suppliers
 
     def get(self, supplier_id: int) -> Supplier | None:
-        with self._lock:
-            document = self._table.get(doc_id=supplier_id)
-        return None if document is None else self._to_supplier(document)
+        def query(session: Session) -> Supplier | None:
+            row = session.get(SupplierRow, supplier_id)
+            return None if row is None else self._to_supplier(row)
+
+        return self._run(query)
 
     def find_by_name(self, name: str) -> Supplier | None:
-        with self._lock:
-            document = self._find_document_by_name(name)
-        return None if document is None else self._to_supplier(document)
+        def query(session: Session) -> Supplier | None:
+            row = self._row_by_name(session, name)
+            return None if row is None else self._to_supplier(row)
+
+        return self._run(query)
 
     def count(self) -> int:
-        with self._lock:
-            return len(self._table)
+        return self._run(lambda session: session.exec(select(func.count()).select_from(SupplierRow)).one())
 
     def is_empty(self) -> bool:
         return self.count() == 0
 
     # --- Escritura -------------------------------------------------------------------------
 
-    def create(self, data: SupplierCreate) -> Supplier:
-        """Guarda un proveedor nuevo; `updated_at` registra la fecha de su tarifa inicial."""
-        record = data.model_dump(mode="json")
-        record["updated_at"] = utc_now().isoformat()
-        with self._lock:
-            documents = self._table.all()
-            if self._find_document_by_name(data.name, documents) is not None:
-                raise DuplicateSupplierError(data.name)
-            # El ID se calcula con lo que hay en el archivo, como hace TinyDB, pero sin su caché:
-            # así no choca con inserciones hechas desde otro proceso (por ejemplo, `uv run seed`).
-            supplier_id = max((document.doc_id for document in documents), default=0) + 1
-            self._table.insert(Document(record, doc_id=supplier_id))
-            document = self._table.get(doc_id=supplier_id)
-        return self._to_supplier(document)
+    def create(self, data: SupplierCreate, recorded_by: str | None = None) -> Supplier:
+        """Guarda un proveedor nuevo y su primera tarifa en el historial; `updated_at` es la fecha de esa tarifa.
 
-    def update_rate(self, supplier_id: int, rate_per_unit: float) -> Supplier | None:
-        """Cambia la tarifa y registra el timestamp exacto del cambio (auditoría de precios)."""
-        return self._update(supplier_id, {"rate_per_unit": rate_per_unit, "updated_at": utc_now().isoformat()})
+        El nombre se comprueba antes de escribir (409 con un mensaje claro), y el índice único de la
+        migración 009 lo garantiza también si dos altas con el mismo nombre llegan a la vez.
+        `recorded_by` es el usuario que la registra (None en el seed).
+        """
+        name = data.name
+
+        def write(session: Session) -> Supplier:
+            if self._row_by_name(session, name) is not None:
+                raise DuplicateSupplierError(name)
+            row = SupplierRow(**data.model_dump(mode="json"), updated_at=utc_now())
+            session.add(row)
+            try:
+                # Primero el proveedor, para tener su ID: sin `Relationship`, el ORM no ordena las dos tablas.
+                session.flush()
+            except IntegrityError as error:
+                session.rollback()
+                raise DuplicateSupplierError(name) from error
+            session.add(self._rate_row(row, recorded_by))
+            session.commit()
+            session.refresh(row)
+            return self._to_supplier(row)
+
+        return self._run(write)
+
+    def update_rate(self, supplier_id: int, rate_per_unit: float, recorded_by: str | None = None) -> Supplier | None:
+        """Cambia la tarifa, registra el timestamp exacto del cambio y lo añade al historial."""
+
+        def write(session: Session) -> Supplier | None:
+            row = self._locked_row(session, supplier_id)
+            if row is None:
+                return None
+            row.rate_per_unit = rate_per_unit
+            row.updated_at = utc_now()
+            session.add(row)
+            session.add(self._rate_row(row, recorded_by))
+            session.commit()
+            session.refresh(row)
+            return self._to_supplier(row)
+
+        return self._run(write)
+
+    def rate_history(self, supplier_id: int) -> list[RateChange] | None:
+        """Las tarifas del proveedor, de la más reciente a la más antigua; None si el proveedor no existe."""
+
+        def query(session: Session) -> list[RateChange] | None:
+            if session.get(SupplierRow, supplier_id) is None:
+                return None
+            statement = (
+                select(SupplierRateRow)
+                .where(col(SupplierRateRow.supplier_id) == supplier_id)
+                .order_by(col(SupplierRateRow.recorded_at).desc(), col(SupplierRateRow.id).desc())
+            )
+            return [
+                RateChange(
+                    rate_per_unit=row.rate_per_unit,
+                    currency=row.currency,
+                    recorded_at=as_utc(row.recorded_at),
+                    recorded_by=row.recorded_by,
+                )
+                for row in session.exec(statement).all()
+            ]
+
+        return self._run(query)
 
     def update_status(self, supplier_id: int, status: SupplierStatus) -> Supplier | None:
         """Activa o suspende. No toca `updated_at`, que es la fecha de la última tarifa."""
         # SupplierStatus(...) también rechaza un texto que no sea un estado del briefing.
-        return self._update(supplier_id, {"status": SupplierStatus(status).value})
+        return self._update(supplier_id, status=SupplierStatus(status).value)
 
     def delete(self, supplier_id: int) -> Supplier | None:
         """Elimina y devuelve el proveedor; None si no existe."""
-        with self._lock:
-            document = self._table.get(doc_id=supplier_id)
-            if document is None:
+
+        def write(session: Session) -> Supplier | None:
+            row = session.get(SupplierRow, supplier_id)
+            if row is None:
                 return None
-            self._table.remove(doc_ids=[supplier_id])
-        return self._to_supplier(document)
+            supplier = self._to_supplier(row)
+            session.delete(row)
+            session.commit()
+            return supplier
+
+        return self._run(write)
 
     # --- Internos --------------------------------------------------------------------------
 
-    def _update(self, supplier_id: int, changes: dict) -> Supplier | None:
-        with self._lock:
-            if not self._table.contains(doc_id=supplier_id):
+    def _update(self, supplier_id: int, **changes) -> Supplier | None:
+        def write(session: Session) -> Supplier | None:
+            row = self._locked_row(session, supplier_id)
+            if row is None:
                 return None
-            self._table.update(changes, doc_ids=[supplier_id])
-            document = self._table.get(doc_id=supplier_id)
-        return self._to_supplier(document)
+            for field, value in changes.items():
+                setattr(row, field, value)
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return self._to_supplier(row)
 
-    def _find_document_by_name(self, name: str, documents: list[Document] | None = None) -> Document | None:
-        key = normalize_name(name)
-        candidates = self._table.all() if documents is None else documents
-        return next((document for document in candidates if normalize_name(document["name"]) == key), None)
+        return self._run(write)
 
     @staticmethod
-    def _to_supplier(document: Document) -> Supplier:
-        return Supplier(id=document.doc_id, **document)
+    def _locked_row(session: Session, supplier_id: int) -> SupplierRow | None:
+        # FOR UPDATE: dos cambios a la vez sobre el mismo proveedor se aplican uno tras otro.
+        return session.exec(select(SupplierRow).where(col(SupplierRow.id) == supplier_id).with_for_update()).first()
+
+    @staticmethod
+    def _rate_row(row: SupplierRow, recorded_by: str | None) -> SupplierRateRow:
+        return SupplierRateRow(
+            supplier_id=row.id,
+            rate_per_unit=row.rate_per_unit,
+            currency=row.currency,
+            recorded_at=row.updated_at,
+            recorded_by=recorded_by,
+        )
+
+    def _run(self, operation: Callable[[Session], T]) -> T:
+        """Ejecuta la operación en una sesión propia; un fallo de la base es SuppliersUnavailable."""
+        try:
+            with Session(self._engine) as session:
+                return operation(session)
+        except SQLAlchemyError as error:
+            raise SuppliersUnavailable(error) from error
+
+    @staticmethod
+    def _row_by_name(session: Session, name: str) -> SupplierRow | None:
+        # lower() en la base, como el índice único; casefold() en Python cubre el resto de casos.
+        key = normalize_name(name)
+        candidates = session.exec(
+            select(SupplierRow).where(func.lower(col(SupplierRow.name)) == name.strip().lower())
+        ).all()
+        return next((row for row in candidates if normalize_name(row.name) == key), None)
+
+    @staticmethod
+    def _to_supplier(row: SupplierRow) -> Supplier:
+        return Supplier(
+            id=row.id,
+            name=row.name,
+            country=row.country,
+            categories=row.categories,
+            rate_per_unit=row.rate_per_unit,
+            currency=row.currency,
+            status=row.status,
+            contact_email=row.contact_email,
+            notes=row.notes,
+            updated_at=as_utc(row.updated_at),
+        )

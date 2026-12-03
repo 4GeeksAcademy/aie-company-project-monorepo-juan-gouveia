@@ -1,12 +1,12 @@
 """Pruebas del seed de incidencias (scripts/seed_incidents.py).
 
-Necesitan TinyDB, así que se ejecutan con el entorno de la API, desde la raíz del repositorio:
+Necesitan los modelos de la API (SQLModel), así que se ejecutan con su entorno, desde la raíz del
+repositorio. Escriben en un SQLite temporal con las tablas de la migración 009; no tocan Supabase:
     uv run --project services/brasaland-api python -m unittest scripts/test_seed_incidents.py
 """
 
 import contextlib
 import io
-import os
 import sys
 import tempfile
 import unittest
@@ -16,8 +16,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from sqlalchemy.exc import OperationalError
+from sqlmodel import create_engine
+
 import seed_incidents as seed_script
-from app.core.storage import BRASALAND_DB_PATH_ENV
+from app.core.database import DATABASE_URL_ENV, get_engine
+from app.domains.incidents.database import INCIDENTS_METADATA
+from app.domains.incidents.exceptions import IncidentsUnavailable
 from app.domains.incidents.incident_repository import IncidentRepository
 from brasaland_shared.incidents.validation import FIELDS, load_records
 from seed_incidents import BRANCH_MAP, CATEGORY_MAP, STATUS_MAP, TransformError, seed, transform
@@ -56,14 +61,22 @@ def row(**changes):
     return record
 
 
+def temp_engine(folder: str, *, with_tables: bool = True):
+    """SQLite temporal; con las tablas del gestor (migración 009) salvo que se pida lo contrario."""
+    engine = create_engine(f"sqlite:///{Path(folder) / 'incidents.db'}")
+    if with_tables:
+        INCIDENTS_METADATA.create_all(engine)
+    return engine
+
+
 class TempRepositoryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.tmp.name) / "db.json"
-        self.repository = IncidentRepository.from_path(self.db_path)
+        self.engine = temp_engine(self.tmp.name)
+        self.repository = IncidentRepository(self.engine)
 
     def tearDown(self):
-        self.repository.close()
+        self.engine.dispose()
         self.tmp.cleanup()
 
 
@@ -187,39 +200,35 @@ class SeedTest(TempRepositoryTest):
 class MainTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.tmp.name) / "db.json"
-        self.previous = os.environ.get(BRASALAND_DB_PATH_ENV)
-        os.environ[BRASALAND_DB_PATH_ENV] = str(self.db_path)
+        self.engine = temp_engine(self.tmp.name)
 
     def tearDown(self):
-        if self.previous is None:
-            os.environ.pop(BRASALAND_DB_PATH_ENV, None)
-        else:
-            os.environ[BRASALAND_DB_PATH_ENV] = self.previous
+        self.engine.dispose()
         self.tmp.cleanup()
 
-    def run_main(self, args):
+    def run_main(self, args, engine=None):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = seed_script.main(args)
+            code = seed_script.main(args, engine=engine or self.engine)
         return code, out.getvalue(), err.getvalue()
+
+    def count(self):
+        return IncidentRepository(self.engine).count()
 
     def test_default_csv_is_loaded_into_the_configured_database(self):
         code, out, _ = self.run_main([])
         self.assertEqual(code, 0)
         self.assertIn("Insertadas .......................  96", out)
         self.assertIn("BRS-000044 (fila 45): Missing location_id", out)
-        # El script muestra la ruta resuelta (en Windows, sin nombres cortos como JUANDE~1).
-        self.assertIn(str(self.db_path.resolve()), out)
-        repository = IncidentRepository.from_path(self.db_path)
-        self.assertEqual(repository.summary().total, 96)
-        repository.close()
+        # Dice en qué base escribió (aquí, el archivo SQLite; en Supabase, el servidor), sin credenciales.
+        self.assertIn("incidents.db", out)
+        self.assertEqual(IncidentRepository(self.engine).summary().total, 96)
 
     def test_missing_file_is_reported_without_writing(self):
         code, _, err = self.run_main([str(Path(self.tmp.name) / "no-existe.csv")])
         self.assertEqual(code, 1)
         self.assertIn("No se encontró el archivo", err)
-        self.assertFalse(self.db_path.exists())
+        self.assertEqual(self.count(), 0)
 
     def test_file_without_the_csv_columns_is_rejected(self):
         bad = Path(self.tmp.name) / "malo.csv"
@@ -236,27 +245,36 @@ class MainTest(unittest.TestCase):
         self.assertIn("No se puede leer el archivo", err)
         self.assertIn("Permission denied", err)
 
-    def test_database_that_cannot_be_opened_is_reported(self):
-        denied = PermissionError(13, "Permission denied")
-        with unittest.mock.patch.object(seed_script.IncidentRepository, "from_path", side_effect=denied):
-            code, _, err = self.run_main([])
+    def test_without_database_url_asks_for_the_env_file(self):
+        get_engine.cache_clear()
+        with unittest.mock.patch.dict("os.environ", {DATABASE_URL_ENV: ""}):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = seed_script.main([])
+        get_engine.cache_clear()
         self.assertEqual(code, 1)
-        self.assertIn("No se puede abrir la base de datos", err)
+        self.assertIn("--env-file", err.getvalue())
 
-    def test_corrupt_database_is_reported_and_left_untouched(self):
-        self.db_path.write_text("{corrupto", encoding="utf-8")
-        code, _, err = self.run_main([])
+    def test_missing_tables_ask_for_the_migration(self):
+        folder = Path(self.tmp.name) / "vacia"
+        folder.mkdir()
+        empty = temp_engine(str(folder), with_tables=False)
+        try:
+            code, _, err = self.run_main([], engine=empty)
+        finally:
+            empty.dispose()
         self.assertEqual(code, 1)
-        self.assertIn("no es un JSON válido", err)
-        self.assertEqual(self.db_path.read_text(encoding="utf-8"), "{corrupto")
+        self.assertIn("009_suppliers_incidents.sql", err)
+        self.assertIn("no se duplica", err)
 
     def test_write_failure_is_reported_without_traceback(self):
-        full = OSError(28, "No space left on device")
-        with unittest.mock.patch.object(seed_script, "seed", side_effect=full):
+        failure = IncidentsUnavailable(OperationalError("INSERT", {}, Exception("disk I/O error")))
+        with unittest.mock.patch.object(seed_script, "seed", side_effect=failure):
             code, _, err = self.run_main([])
         self.assertEqual(code, 1)
         self.assertIn("No se pudo escribir en la base de datos", err)
-        self.assertIn("no se duplica", err)
+        self.assertIn("disk I/O error", err)
+        self.assertNotIn("Traceback", err)
 
     def test_too_many_arguments(self):
         code, _, err = self.run_main(["a.csv", "b.csv"])

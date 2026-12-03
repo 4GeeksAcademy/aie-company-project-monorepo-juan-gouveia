@@ -1,10 +1,10 @@
 """Carga el histórico de incidencias del CSV del analizador en el gestor de incidencias.
 
-Uso (desde la raíz del repositorio, con el entorno de la API, que tiene TinyDB):
-    uv run --project services/brasaland-api python scripts/seed_incidents.py [ruta-al-csv]
+Uso (desde la raíz del repositorio, con el entorno de la API y su `.env`, que tiene DATABASE_URL):
+    uv run --project services/brasaland-api --env-file services/brasaland-api/.env         python scripts/seed_incidents.py [ruta-al-csv]
 
-Sin ruta, usa data/raw/incidents-brasaland.csv. Escribe en el archivo TinyDB de la API
-(services/brasaland-api/storage/brasaland-db.json, o BRASALAND_DB_PATH si está definida).
+Sin ruta, usa data/raw/incidents-brasaland.csv. Escribe en la base de la API (Supabase, tablas
+`incidents` e `incident_seed_log` de la migración 009; hasta el PR 6, en el archivo TinyDB).
 
 Qué hace con cada fila del CSV:
 1. La valida con las reglas del analizador (packages/shared, brasaland_shared.incidents.validation).
@@ -15,7 +15,6 @@ Qué hace con cada fila del CSV:
 3. La inserta solo si su `incident_id` no se cargó antes: ejecutarlo dos veces no duplica nada.
 """
 
-import json
 import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -27,7 +26,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "packages" / "shared"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "brasaland-api"))
 
-from app.core.storage import get_brasaland_db_path
+from app.core.config import ConfigError
+from app.core.database import get_engine
+from app.domains.incidents.exceptions import MIGRATION, IncidentsUnavailable
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.models import (
     MAX_TITLE_LENGTH,
@@ -148,7 +149,12 @@ def seed(records: list[dict], repository: IncidentRepository) -> SeedResult:
     return result
 
 
-def format_report(result: SeedResult, source: Path, db_path: Path) -> str:
+def describe_database(engine) -> str:
+    """Dónde se escribió, sin usuario ni contraseña: el servidor en Postgres, el archivo en SQLite."""
+    return engine.url.host or engine.url.database or engine.url.drivername
+
+
+def format_report(result: SeedResult, source: Path, database: str) -> str:
     lines = [
         f"Seed de incidencias desde {source.name}",
         f"  Filas leídas ..................... {result.total:>3}",
@@ -158,13 +164,12 @@ def format_report(result: SeedResult, source: Path, db_path: Path) -> str:
     ]
     for incident_id, row, reasons in result.invalid:
         lines.append(f"    - {incident_id or '(sin incident_id)'} (fila {row}): {'; '.join(reasons)}")
-    # Ruta absoluta a propósito: confirma a quien lo ejecuta qué archivo se modificó
-    # (BRASALAND_DB_PATH puede apuntar a cualquier sitio).
-    lines.append(f"Base de datos: {db_path}")
+    # Confirma a quien lo ejecuta en qué base se escribió (DATABASE_URL puede apuntar a cualquier sitio).
+    lines.append(f"Base de datos: {database}")
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, engine=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) > 1:
         print("Uso: python scripts/seed_incidents.py [ruta-al-csv]", file=sys.stderr)
@@ -185,35 +190,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No se puede leer el archivo {source}: {error.strerror or error}.", file=sys.stderr)
         return 1
 
-    db_path = get_brasaland_db_path()
     try:
-        repository = IncidentRepository.from_path(db_path)
-    except OSError as error:
-        # Por ejemplo, sin permiso para crear la carpeta o el archivo.
-        print(f"No se puede abrir la base de datos {db_path}: {error.strerror or error}.", file=sys.stderr)
+        engine = engine or get_engine()
+        result = seed(records, IncidentRepository(engine))
+    except ConfigError as error:
+        print(f"{error} Ejecuta el script con --env-file services/brasaland-api/.env.", file=sys.stderr)
         return 1
-    try:
-        result = seed(records, repository)
-    except json.JSONDecodeError:
-        # TinyDB lee el archivo en la primera operación, antes de escribir nada.
+    except IncidentsUnavailable as error:
+        # Cada fila se inserta en su propia transacción, así que puede quedar una carga parcial;
+        # incident_seed_log evita duplicados al repetir.
+        hint = f" Aplica antes {MIGRATION} en Supabase." if error.missing_table else ""
         print(
-            f"La base de datos {db_path} no es un JSON válido y no se ha modificado. "
-            "Revisa el archivo o restáuralo (si se borra, la API lo crea vacío al arrancar).",
-            file=sys.stderr,
-        )
-        return 1
-    except OSError as error:
-        # Por ejemplo, disco lleno. Cada fila se inserta por separado, así que puede quedar una carga
-        # parcial; incident_seed_log evita duplicados al repetir.
-        print(
-            f"No se pudo escribir en la base de datos {db_path}: {error.strerror or error}. "
+            f"No se pudo escribir en la base de datos ({error.reason}).{hint} "
             "Puede que se haya cargado una parte; al ejecutarlo de nuevo no se duplica nada.",
             file=sys.stderr,
         )
         return 1
-    finally:
-        repository.close()
-    print(format_report(result, source, db_path))
+    print(format_report(result, source, describe_database(engine)))
     return 0
 
 

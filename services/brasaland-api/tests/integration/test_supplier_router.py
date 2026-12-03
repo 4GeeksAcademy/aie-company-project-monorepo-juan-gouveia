@@ -245,25 +245,26 @@ def test_delete_returns_404_for_missing_id(api):
 # --- Persistencia a través de la API ------------------------------------------------------
 
 
-def test_changes_survive_an_api_restart(tmp_path, auth_headers):
-    from app.domains.suppliers.dependencies import get_repository
-    from app.domains.suppliers.repository import SupplierRepository
-
-    path = tmp_path / "restart.json"
-
-    first = SupplierRepository.from_path(path)
-    app.dependency_overrides[get_repository] = lambda: first
+def test_changes_survive_an_api_restart(auth_headers):
+    # Dos arranques de la API sobre la misma base (la SQLite temporal de `inventory_engine`).
     with TestClient(app, headers=auth_headers) as client:
         client.patch(f"{BASE}/2/rate", json={"rate_per_unit": 28100})
         client.post(BASE, json=new_payload())
-    first.close()
 
-    second = SupplierRepository.from_path(path)
-    app.dependency_overrides[get_repository] = lambda: second
-    try:
-        with TestClient(app, headers=auth_headers) as client:
-            suppliers = client.get(BASE).json()
-        assert len(suppliers) == 16
-        assert suppliers[1]["rate_per_unit"] == 28100.0
-    finally:
-        second.close()
+    with TestClient(app, headers=auth_headers) as client:
+        suppliers = client.get(BASE).json()
+    assert len(suppliers) == 16
+    assert suppliers[1]["rate_per_unit"] == 28100.0
+
+
+def test_a_missing_table_is_a_503_without_details(auth_headers, inventory_engine, caplog):
+    from app.domains.suppliers.database import SUPPLIERS_METADATA
+
+    with TestClient(app, headers=auth_headers) as client:
+        SUPPLIERS_METADATA.drop_all(inventory_engine)
+        response = client.get(BASE)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "suppliers_unavailable"
+    assert "009_suppliers_incidents.sql" in caplog.text
+    assert "suppliers" not in response.json()["error"]["message"].lower().replace("proveedores", "")

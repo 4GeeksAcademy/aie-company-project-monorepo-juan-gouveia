@@ -195,14 +195,14 @@ services/brasaland-api/
 │   │   ├── training/           # Itinerarios de incorporación y progreso por estación
 │   │   ├── sales/              # Ventas normalizadas desde los POS de cada país
 │   │   ├── inventory/          # Stock por local, mermas y pedidos de ingredientes
-│   │   ├── procurement/        # Proveedores, historial de precios y compras
+│   │   ├── procurement/        # Proveedores, historial de precios y compras (implementado en parte: compras consolidadas, ver 2.7)
 │   │   ├── customers/          # CRM: clientes, historial y preferencias
 │   │   ├── loyalty/            # Brasa Points: acumulación, saldo y canjes
 │   │   ├── people/             # Empleados, ausencias, vacaciones y alta administrativa
 │   │   ├── recruitment/        # Candidatos y notas (API del tracker del backoffice)
 │   │   ├── telemetry/          # Eventos en tiempo real de los locales
 │   │   ├── incidents/          # Incidentes operativos: validación y análisis de reportes (implementado)
-│   │   ├── suppliers/          # Directorio de proveedores (implementado; TinyDB provisional, ver 2.7)
+│   │   ├── suppliers/          # Directorio de proveedores e historial de tarifas (implementado; Supabase desde el PR 6, ver 2.7)
 │   │   └── reporting/          # Métricas y dashboards (solo lectura)
 │   │
 │   ├── integrations/           # Adaptadores a sistemas externos (sección 1.4)
@@ -289,9 +289,9 @@ Propuesta inicial, sujeta a las prioridades del sprint:
 
 **Primer dominio implementado: `incidents/`.** Se adelantó al orden anterior porque Operaciones necesitaba validar y resumir el CSV de incidentes que hasta ahora llevaba en una hoja de cálculo. No depende de base de datos, autenticación ni otros dominios, así que sirvió para validar la estructura de punta a punta. Mientras no exista `locations/`, valida los códigos de local (`COL-01`, `FLA-01`…) contra una lista fija; cuando exista, deberá consultarlos a `locations.service`. Su último análisis se guarda en memoria hasta que haya base de datos.
 
-**Segundo dominio implementado: `suppliers/`.** Compras necesitaba sustituir la hoja de cálculo del directorio de proveedores, que circulaba por correo en varias versiones. Por indicación del CTO, guarda los datos en **TinyDB**, un archivo JSON sin servidor, hasta que se decida el motor de base de datos (sección 7). Su `database.py` y su `repository.py` son lo único que conoce TinyDB, así que la migración no tocará los endpoints. Arranca con los 15 proveedores del briefing (seeder idempotente) y no depende de otros dominios.
+**Segundo dominio implementado: `suppliers/`.** Compras necesitaba sustituir la hoja de cálculo del directorio de proveedores, que circulaba por correo en varias versiones. Por indicación del CTO, guarda los datos en **TinyDB**, un archivo JSON sin servidor, hasta que se decida el motor de base de datos (sección 7). Su `database.py` y su `repository.py` eran lo único que conocía TinyDB, así que la migración a Supabase del PR 6 no tocó los endpoints. Arranca con los 15 proveedores del briefing (seeder idempotente) y no depende de otros dominios.
 
-Cubre la parte de directorio que esta propuesta asignaba a `procurement/`: alta, consulta, tarifa vigente y estado. Cuando se aborden el historial de precios y las compras, `suppliers/` se integrará en `procurement/` o pasará a ser su base. `procurement/` dependería entonces de `suppliers.service` y no habría dos dominios dueños de los proveedores. Hasta entonces, `updated_at` solo guarda la fecha del último cambio de tarifa, no el historial.
+Cubre la parte de directorio que esta propuesta asignaba a `procurement/`: alta, consulta, tarifa vigente y estado. El PR 6 abordó el historial de precios y las compras: `suppliers/` pasó a ser la base de `procurement/` (sexto bloque, más abajo).
 
 **Tercer bloque implementado: autenticación (`auth/`, `users/` y `profiles/`).** Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesión válida. Se resolvió así:
 
@@ -305,7 +305,7 @@ Cubre la parte de directorio que esta propuesta asignaba a `procurement/`: alta,
 **Cuarto bloque implementado: gestor de incidencias centralizado (dentro de `incidents/`).** Cualquier sede, la central o el equipo de atención al cliente registra incidencias desde el backoffice, y Operaciones las sigue desde un panel. Se resolvió así:
 
 - **Mismo dominio:** el modelo (`models.py`), su repositorio (`incident_repository.py`) y sus rutas (`manager_router.py`, bajo `/api/v1/incidents`) conviven con el analizador del CSV, que no cambia.
-- **Datos:** tabla `incidents` en el mismo archivo TinyDB que los proveedores. Los dos dominios comparten un bloqueo por archivo (`core/storage.py`), porque TinyDB reescribe el archivo entero en cada escritura.
+- **Datos:** tabla `incidents` en el mismo archivo TinyDB que los proveedores hasta el PR 6; desde entonces, en Supabase (sexto bloque).
 - **Ciclo de vida:** `open → in_progress | discarded` e `in_progress → resolved | discarded`. La API rechaza cualquier otra transición con 400.
 - **Histórico:** `scripts/seed_incidents.py` carga el CSV del analizador una sola vez (idempotente), con las transformaciones del briefing.
 - **Errores:** desde este bloque, cualquier excepción no controlada de la API responde 500 con un mensaje genérico; el detalle solo va al log.
@@ -317,7 +317,15 @@ Cubre la parte de directorio que esta propuesta asignaba a `procurement/`: alta,
 - **Capas:** `models.py` (tablas ORM) y `schemas.py` (entrada y salida) son clases distintas; `service.py` tiene las reglas y `router.py` solo traduce HTTP. Al ser el primer dominio con ORM, las consultas viven en `service.py`, sin `repository.py` aparte.
 - **Stock calculado:** no es una columna. Es siempre la suma de las entradas menos la suma de las salidas de cada ingrediente, calculada por la base de datos. Solo cambia registrando órdenes, y una salida que dejaría el stock en negativo se rechaza antes de escribir.
 - **Trazabilidad:** cada orden guarda el `user_uuid` del usuario autenticado (regla 3 de 2.5), sin tabla de usuarios en Supabase.
-- **Pendiente:** las migraciones de esquema (hoy `create_all` solo crea tablas nuevas), el stock por local cuando exista `locations/` y la relación con `procurement/` (las entradas vienen de proveedores).
+- **Pendiente:** las migraciones de esquema (hoy `create_all` solo crea tablas nuevas), el stock por local cuando exista `locations/` y la relación con `procurement/` (las entradas vienen de proveedores; resuelta en el PR 6).
+
+**Sexto bloque implementado: proveedores e incidencias en Supabase, y compras (PR 6).** Los dos dominios de negocio que seguían en TinyDB pasaron a Supabase, y Compras ganó el historial de precios y la visibilidad consolidada que pedía `CONTEXT.md`. Se resolvió así:
+
+- **Datos:** tablas `suppliers`, `supplier_rate_history`, `incidents` e `incident_seed_log`, creadas solo por la migración 009, con RLS. `uv run copy-tinydb` copió los datos de TinyDB conservando sus IDs. Usuarios y perfiles siguen en TinyDB por directiva.
+- **`suppliers/`** es dueño del directorio y del historial de tarifas (una fila en el alta y en cada cambio, con quién la registró). Expone a otros dominios un `service.py` de solo lectura: el ID de un proveedor por su nombre y los nombres por ID.
+- **`inventory/`** guarda en cada entrada el `supplier_id` que le da `suppliers.service` (FK que puede ir vacía; `supplier_name` se mantiene) y rellena las anteriores él mismo, porque es el dueño de la tabla (regla 1 de 2.5). Expone `spend_by_supplier`: las entradas de un período agrupadas por proveedor y país.
+- **`procurement/`** empieza con las compras consolidadas (`GET /purchases`, nombrada por recurso como pide 3.1). No tiene tablas: combina `inventory.service` y `suppliers.service` (regla 2). Las dependencias van `procurement → inventory → suppliers`, sin ciclos (regla 4); `tests/core/test_domain_boundaries.py` lo comprueba.
+- **Pendiente:** los pedidos de compra (`POST /purchases`), la integración del directorio en `procurement/` si llega a necesitarse, y la conversión de moneda para comparar mercados.
 
 **Excepción a "el backend es la fuente de verdad": `packages/shared`.** Las reglas del CSV de incidentes (validación y análisis) viven en un paquete Python del monorepo, `packages/shared` (`brasaland_shared`), porque la consigna del gestor exige que el script y la API compartan esa lógica desde `packages/shared/`. No contradice la decisión de 6.2, que va contra duplicar reglas en dos lenguajes: aquí hay una sola implementación, en Python, que la API instala como dependencia local y los scripts importan sin instalar nada. `packages/brasa-core` sigue siendo transitorio.
 
@@ -369,7 +377,7 @@ Todas las rutas van precedidas de `/api/v1`. El mapa muestra los recursos princi
 | **people** | `GET, POST /employees` · `GET, PATCH /employees/{id}` · `GET, POST /absences` · `PATCH /absences/{id}` (aprobación o rechazo de vacaciones y ausencias) | Backoffice (RRHH) |
 | **recruitment** | `GET, POST /candidates` · `GET, PATCH /candidates/{id}` · `GET, POST /candidates/{id}/notes` · `DELETE /candidates/{id}/notes/{note_id}` | Backoffice (Talent Pipeline Tracker) |
 | **incidents** | `POST /incidents/analyze` (sube el CSV de incidentes y devuelve el resumen: válidos, inválidos con su motivo, categorías, estados y satisfacción) · `GET /incidents/results/export` (descarga el último análisis como CSV) | Backoffice (operaciones) |
-| **suppliers** | `GET, POST /suppliers` (filtros `country` y `category`, combinables) · `GET, DELETE /suppliers/{id}` (`DELETE` solo para corregir datos; lo habitual es suspender) · `PATCH /suppliers/{id}/rate` (registra el timestamp del cambio) · `PATCH /suppliers/{id}/status` (`active` / `suspended`). Implementado con TinyDB provisional; ver 2.7 sobre su relación con `procurement`. | Backoffice (compras) |
+| **suppliers** | `GET, POST /suppliers` (filtros `country` y `category`, combinables) · `GET, DELETE /suppliers/{id}` (`DELETE` solo para corregir datos; lo habitual es suspender) · `PATCH /suppliers/{id}/rate` (registra el timestamp del cambio) · `PATCH /suppliers/{id}/status` (`active` / `suspended`) · `GET /suppliers/{id}/rate-history` (historial de tarifas; sigue el vocabulario del briefing, `rate`, en lugar del `/prices` previsto para `procurement`). En Supabase desde el PR 6; ver 2.7 sobre su relación con `procurement`, que publica `GET /purchases` (compras consolidadas). | Backoffice (compras) |
 | **telemetry** | `POST /telemetry/events` (eventos enviados por los locales) · `GET /telemetry/stream` (flujo en tiempo real para el dashboard; tecnología pendiente, ver sección 7) | Locales, dashboard operativo |
 | **reporting** | `GET /reports/sales` (por país, local y periodo, en `currency`) · `GET /reports/locations/ranking` (p. ej. ticket promedio por local) · `GET /reports/hr` (rotación, absentismo, cobertura por país) · `GET /reports/executive-summary` | Dashboards, asistente de IA de dirección |
 
@@ -681,7 +689,7 @@ Esta propuesta define la estructura del backend, pero deja abiertas varias decis
 
 | Decisión | Qué condiciona | Dónde se menciona |
 |---|---|---|
-| **Motor de base de datos, librería para tablas y esquemas, y herramienta de migraciones.** *Resuelto para el inventario (Hito 5):* PostgreSQL en Supabase con SQLModel, en `core/database.py` (2.7). *Pendiente:* la herramienta de migraciones y el paso de `suppliers/` e `incidents/`, que siguen en TinyDB. Usuarios y perfiles se quedan en TinyDB por directiva. | `core/database.py`, los `models.py` de cada dominio y `migrations/`. | 2.3, 4.3 |
+| **Motor de base de datos, librería para tablas y esquemas, y herramienta de migraciones.** *Resuelto para el inventario (Hito 5):* PostgreSQL en Supabase con SQLModel, en `core/database.py` (2.7). *Resuelto para `suppliers/` e `incidents/` en el PR 6:* las mismas tablas en Supabase, creadas por migraciones SQL numeradas (`migrations/`) que se aplican a mano en el SQL Editor. *Pendiente:* una herramienta de migraciones. Usuarios y perfiles se quedan en TinyDB por directiva. | `core/database.py`, los `models.py` de cada dominio y `migrations/`. | 2.3, 4.3 |
 | **Estrategia de autenticación.** *Resuelto en la API:* el personal inicia sesión con email y contraseña y recibe un JWT; la API es stateless, sin sesiones ni cookies (2.7). *Resuelto en el backoffice (AUTH-02):* el token vive en `localStorage` y el intermediario lo reenvía (5.2). *Contraseñas (AUTH-03):* restablecimiento por correo (Resend) y cambio con sesión; ambos cierran las sesiones anteriores con `password_changed_at`, sin guardar las sesiones en el servidor. *Pendiente:* el modelo de permisos por rol, local o país; y cómo se identificarán los clientes cuando exista la app de fidelización (3.6). | `auth/`, `core/security.py` y el intermediario del backoffice. | 2.7, 3.3, 5.2, 5.4 |
 | **Tecnología para el flujo en tiempo real** | `GET /telemetry/stream` y el dashboard operativo. | 3.3 |
 | **Ejecución de tareas programadas y de fondo** | Cómo se lanzan y se reintentan los procesos de `jobs/`. | 2.6 |

@@ -63,7 +63,7 @@ def read_csv_upload(file: UploadFile | None) -> bytes:
     return data
 
 
-# `def` y no `async def`: leer, validar y resumir el CSV y guardarlo en TinyDB es trabajo síncrono.
+# `def` y no `async def`: leer, validar y resumir el CSV y guardarlo en memoria es trabajo síncrono.
 # FastAPI ejecuta las rutas `def` en su pool de hilos; con `async def` bloquearían el event loop.
 @router.post("/analyze", response_model=AnalysisResponse)
 def analyze_incidents(

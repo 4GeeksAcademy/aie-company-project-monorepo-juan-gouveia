@@ -20,11 +20,16 @@
   se usa lo que exporta `sqlmodel` (`select`, `func`, `col`, `union_all`…).
 - **Caché:** cada escritura confirmada limpia la caché de lecturas del inventario (`cache.py`) justo
   después del `commit`; una escritura rechazada no la toca, porque no cambió nada.
+- **Proveedores (PR 6):** cada entrada guarda el `supplier_id` que resuelve `suppliers.service` por el
+  nombre (`links.py` rellena las anteriores). `spend_by_supplier` agrupa las entradas para `procurement`.
+  Es lo único que estos dominios se piden entre sí (reglas 2 y 4 de la propuesta, sección 2.5).
 
 Las funciones devuelven schemas de `schemas.py`, nunca objetos ORM.
 """
 
-from sqlmodel import Float, Session, String, cast, col, func, literal, null, or_, select, union_all
+from datetime import datetime
+
+from sqlmodel import Float, Integer, Session, String, cast, col, func, literal, null, or_, select, union_all
 
 from app.core.errors import ApiError
 from app.domains.inventory.cache import invalidate_inventory
@@ -42,11 +47,13 @@ from app.domains.inventory.schemas import (
     OrderFilters,
     OrdersRead,
     OrderType,
+    SupplierSpend,
     fold_text,
 )
 from app.domains.inventory.thresholds import configured_minimums, delete_minimum, minimum_for, save_minimum
 from app.domains.locations.models import Location
 from app.domains.locations.service import LocationsUnavailable, get_location, unavailable_response
+from app.domains.suppliers.service import supplier_id_for
 
 # Decimales con los que se compara y se muestra el stock: evita que la suma de floats
 # (p. ej. 0.1 + 0.2) rechace una salida que deja el stock exactamente a 0.
@@ -300,6 +307,7 @@ def _to_entry_read(entry: IngredientEntry, ingredient: Ingredient) -> Ingredient
         ingredient_id=entry.ingredient_id,
         quantity=entry.quantity,
         supplier_name=entry.supplier_name,
+        supplier_id=entry.supplier_id,
         unit_cost=entry.unit_cost,
         location_id=entry.location_id,
         created_at=entry.created_at,
@@ -361,7 +369,11 @@ def create_entry(session: Session, data: IngredientEntryCreate, user_uuid: str) 
     """Registra una entrega de proveedor: suma stock. `user_uuid` es el del usuario autenticado."""
     ingredient = _existing_ingredient(session, data.ingredient_id)
     _check_location(session, ingredient, data.location_id)
-    entry = IngredientEntry(**data.model_dump(), user_uuid=user_uuid)
+    # Une la entrada al directorio de proveedores (PR 6): el cliente envía el nombre (campo del briefing)
+    # y la API guarda también su ID, para el historial de compras por proveedor.
+    entry = IngredientEntry(
+        **data.model_dump(), supplier_id=supplier_id_for(session, data.supplier_name), user_uuid=user_uuid
+    )
     session.add(entry)
     session.commit()
     invalidate_inventory()
@@ -415,6 +427,7 @@ def _orders_union(filters: OrderFilters):
                     literal(OrderType.INBOUND.value).label("kind"),
                     *_order_columns(IngredientEntry),
                     col(IngredientEntry.supplier_name).label("supplier_name"),
+                    col(IngredientEntry.supplier_id).label("supplier_id"),
                     col(IngredientEntry.unit_cost).label("unit_cost"),
                     cast(null(), String).label("reason"),
                     cast(null(), String).label("waste_reason"),
@@ -430,6 +443,7 @@ def _orders_union(filters: OrderFilters):
                     literal(OrderType.OUTBOUND.value).label("kind"),
                     *_order_columns(IngredientExit),
                     cast(null(), String).label("supplier_name"),
+                    cast(null(), Integer).label("supplier_id"),
                     cast(null(), Float).label("unit_cost"),
                     col(IngredientExit.reason).label("reason"),
                     col(IngredientExit.waste_reason).label("waste_reason"),
@@ -515,7 +529,7 @@ def list_orders(
             del fields["reason"], fields["waste_reason"]
             inbound.append(IngredientEntryRead(**fields))
         else:
-            del fields["supplier_name"], fields["unit_cost"]
+            del fields["supplier_name"], fields["supplier_id"], fields["unit_cost"]
             outbound.append(IngredientExitRead(**fields))
     return OrdersRead(inbound=inbound, outbound=outbound)
 
@@ -524,3 +538,43 @@ def count_orders(session: Session, filters: OrderFilters | None = None) -> int:
     """Órdenes (entradas más salidas) que cumplen los filtros: una consulta."""
     orders = _orders_union(filters or OrderFilters())
     return session.exec(select(func.count()).select_from(orders)).one()
+
+
+def spend_by_supplier(
+    session: Session, since: datetime, until: datetime, supplier_id: int | None = None
+) -> list[SupplierSpend]:
+    """Entradas de `since` (incluido) a `until` (excluido) agrupadas por proveedor y país del ingrediente.
+
+    Lo pide `procurement` para las compras consolidadas (PR 6): una consulta agrupada. El gasto es la
+    suma de `quantity × unit_cost`; las entradas sin coste cuentan, pero no suman. Con `supplier_id`,
+    solo las unidas a ese proveedor.
+    """
+    name = func.trim(col(IngredientEntry.supplier_name))
+    statement = (
+        select(
+            col(IngredientEntry.supplier_id),
+            name,
+            col(Ingredient.country),
+            func.count(),
+            func.count(col(IngredientEntry.unit_cost)),
+            func.coalesce(func.sum(col(IngredientEntry.quantity) * col(IngredientEntry.unit_cost)), 0.0),
+            func.max(col(IngredientEntry.created_at)),
+        )
+        .join(Ingredient, col(IngredientEntry.ingredient_id) == col(Ingredient.id))
+        .where(col(IngredientEntry.created_at) >= since, col(IngredientEntry.created_at) < until)
+        .group_by(col(IngredientEntry.supplier_id), name, col(Ingredient.country))
+    )
+    if supplier_id is not None:
+        statement = statement.where(col(IngredientEntry.supplier_id) == supplier_id)
+    return [
+        SupplierSpend(
+            supplier_id=linked_id,
+            supplier_name=entry_name,
+            country=country,
+            entries=entries,
+            entries_with_cost=with_cost,
+            spend=float(spend),
+            last_entry_at=last,
+        )
+        for linked_id, entry_name, country, entries, with_cost, spend, last in session.exec(statement).all()
+    ]

@@ -6,7 +6,14 @@ import {
   supplierStatusChangedProperties,
 } from "@/lib/telemetry/business-events";
 import { withRequestId } from "@/lib/telemetry/request-context";
-import type { Supplier, SupplierFilters, SupplierInput, SupplierStatus } from "@/types/supplier";
+import type {
+  PurchasesSummary,
+  RateChange,
+  Supplier,
+  SupplierFilters,
+  SupplierInput,
+  SupplierStatus,
+} from "@/types/supplier";
 
 // Rutas del intermediario, que las reenvía a /api/v1/suppliers.
 //
@@ -14,6 +21,8 @@ import type { Supplier, SupplierFilters, SupplierInput, SupplierStatus } from "@
 // `requestId` de esa llamada. Para la tarifa y el estado, quien llama pasa el proveedor tal como
 // estaba (`previous`): la respuesta solo trae el valor nuevo.
 const SUPPLIERS_PATH = "/suppliers";
+// Compras consolidadas (PR 6): dominio `procurement` de la API, que lee el inventario y el directorio.
+const PURCHASES_PATH = "/purchases";
 
 function emit(requestId: string, eventType: string, properties: Record<string, unknown> | null) {
   try {
@@ -61,4 +70,23 @@ export async function updateStatus(id: number, status: SupplierStatus, previous?
   });
   if (previous) emit(requestId, "supplier_status_changed", supplierStatusChangedProperties(previous, data));
   return data;
+}
+
+// Historial de tarifas de un proveedor, de la más reciente a la más antigua (PR 6).
+export function getRateHistory(id: number): Promise<RateChange[]> {
+  return apiJson(`${SUPPLIERS_PATH}/${id}/rate-history`, { fallback: "no se pudo cargar el historial de tarifas" });
+}
+
+// Compras consolidadas por proveedor de los últimos `days` días (PR 6). Con `supplierId`, solo las suyas.
+export function getPurchases(days: number, supplierId?: number): Promise<PurchasesSummary> {
+  const end = new Date();
+  const start = new Date(end.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
+  const params = new URLSearchParams({ start: utcDay(start), end: utcDay(end) });
+  if (supplierId !== undefined) params.set("supplier_id", String(supplierId));
+  return apiJson(`${PURCHASES_PATH}?${params}`, { fallback: "no se pudieron cargar las compras" });
+}
+
+// "2026-12-03": el día en UTC, que es como la API cuenta el período.
+function utcDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
 }

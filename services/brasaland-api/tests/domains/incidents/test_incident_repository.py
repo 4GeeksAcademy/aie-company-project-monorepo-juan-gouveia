@@ -1,15 +1,14 @@
-"""Repositorio TinyDB del gestor de incidencias."""
+"""Repositorio SQLModel del gestor de incidencias (PR 6)."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlmodel import Session, select
 
-from app.core.storage import lock_for
+from app.domains.incidents.database import IncidentRow, IncidentSeedLogRow
 from app.domains.incidents.exceptions import InvalidTransitionError
 from app.domains.incidents.incident_repository import IncidentRepository
 from app.domains.incidents.models import IncidentCreate, IncidentRecord, IncidentStatus
-from app.domains.suppliers.models import SupplierCreate
-from app.domains.suppliers.repository import SupplierRepository
 
 T0 = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
 
@@ -30,10 +29,8 @@ def record(status="resolved", **changes) -> IncidentRecord:
 
 
 @pytest.fixture
-def repository(tmp_path):
-    repo = IncidentRepository.from_path(tmp_path / "db.json")
-    yield repo
-    repo.close()
+def repository(incident_repository):
+    return incident_repository
 
 
 def test_create_assigns_id_and_equal_timestamps(repository):
@@ -126,42 +123,27 @@ def test_seed_insert_is_idempotent_by_source_id(repository):
     assert repository.create_from_seed("BRS-000002", record(), created_at) is not None
 
 
-def test_seed_id_is_not_stored_in_the_incident(repository, tmp_path):
+def test_seed_id_is_not_stored_in_the_incident(repository, inventory_engine):
     repository.create_from_seed("BRS-000001", record(), T0)
     assert "source_id" not in repository.get(1).model_dump()
-    assert "BRS-000001" not in str(repository._table.all())
+    with Session(inventory_engine) as session:
+        assert "BRS-000001" not in str([row.model_dump() for row in session.exec(select(IncidentRow)).all()])
+        assert session.get(IncidentSeedLogRow, "BRS-000001").incident_id == 1
 
 
-def test_ids_come_from_the_file_when_another_process_inserted(tmp_path):
-    path = tmp_path / "db.json"
-    api = IncidentRepository.from_path(path)
-    api.create(new())
-    script = IncidentRepository.from_path(path)
+def test_ids_continue_when_another_process_inserted(repository, inventory_engine):
+    # Simula el seed con la API arrancada: dos repositorios sobre la misma base.
+    repository.create(new())
+    script = IncidentRepository(inventory_engine)
     script.create_from_seed("BRS-000001", record(), T0)
-    # Sin calcular el ID desde el archivo, la API reutilizaría el 2 y fallaría.
-    assert api.create(new()).id == 3
-    api.close()
-    script.close()
+    assert repository.create(new()).id == 3
 
 
-def test_suppliers_and_incidents_share_the_file_and_its_lock(tmp_path):
-    path = tmp_path / "db.json"
-    incidents = IncidentRepository.from_path(path)
-    suppliers = SupplierRepository.from_path(path)
-    assert incidents._lock is suppliers._lock is lock_for(path)
+def test_page_filters_counts_and_slices_in_the_database(repository):
+    for day in range(5):
+        repository.create(new(branch="central" if day % 2 else "miami_doral"), now=T0 + timedelta(days=day))
 
-    incidents.create(new())
-    suppliers.create(
-        SupplierCreate(
-            name="Carnes del Valle",
-            country="Colombia",
-            categories=["carne"],
-            rate_per_unit=28500,
-            currency="COP",
-            status="active",
-        )
-    )
-    incidents.create(new())
-    assert len(incidents.list()) == 2 and suppliers.count() == 1
-    incidents.close()
-    suppliers.close()
+    page, total = repository.page(branch="miami_doral", limit=2, offset=1)
+
+    assert total == 3
+    assert [incident.id for incident in page] == [3, 1]

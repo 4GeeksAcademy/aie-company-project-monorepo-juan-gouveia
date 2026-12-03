@@ -44,7 +44,7 @@ Cobertura de API-042 con solo sus módulos (objetivo del 60 %):
 uv run pytest tests/suppliers tests/incidents --cov=app.domains.suppliers --cov=app.domains.incidents
 ```
 
-No hace falta `.env`: `tests/conftest.py` fija una `SECRET_KEY` de pruebas, usa bases TinyDB temporales y un emisor de correo falso. Ninguna prueba toca `storage/` ni envía correos.
+No hace falta `.env`: `tests/conftest.py` fija una `SECRET_KEY` de pruebas, usa una base TinyDB temporal (autenticación), un SQLite temporal en lugar de Supabase y un emisor de correo falso. Ninguna prueba toca `storage/` ni envía correos.
 
 ### Backoffice (Jest)
 
@@ -280,7 +280,7 @@ Con el borrador de casos hecho, se hizo una pasada específica con el agente de 
 > **Estado (2026-11-10): completado.** Ticket extra API-042: dos grupos de endpoints del backoffice distintos de la autenticación, con la misma estructura de tres niveles y al menos un 60 % de cobertura en los módulos probados. El plan de casos se revisó antes de escribir las pruebas. Son 11 módulos y 101 casos; con ellos solos, la cobertura de los dos dominios es del **84 %** (ver "Cobertura").
 
 - **Grupos (decisión E-1):** el directorio de proveedores (6 endpoints, `tests/suppliers/`) y el gestor de incidencias (5 endpoints, `tests/incidents/`). El analizador del CSV (`/incidents/analyze` y `/results/export`) queda fuera.
-- **Cómo (E-2):** un módulo por endpoint que llama a la función de la ruta con un repositorio TinyDB temporal, sin HTTP, como `tests/auth/`. Las pruebas de router que ya existían se movieron a `tests/integration/` (E-3).
+- **Cómo (E-2):** un módulo por endpoint que llama a la función de la ruta con un repositorio temporal (TinyDB entonces; SQLite desde el PR 6), sin HTTP, como `tests/auth/`. Las pruebas de router que ya existían se movieron a `tests/integration/` (E-3).
 - **Qué se afirma:** el `ApiError` (estado y código), lo guardado en la base y las reglas de los modelos del briefing. La validación que hace FastAPI de los parámetros (por ejemplo, un `?country=` no válido) es HTTP: la cubren las pruebas de integración; aquí se prueba la regla, es decir, que el valor no está en el enum del briefing.
 - **Tiempo:** `updated_at` se controla sustituyendo el reloj del repositorio de proveedores (fixture `clock`, que fija `utc_now`) o con el parámetro `now` del de incidencias, nunca con esperas.
 - **Fixtures:** `repository` y `add_supplier` (`tests/suppliers/conftest.py`), y `repository` y `add_incident` (`tests/incidents/conftest.py`), que lleva la incidencia a un estado por transiciones válidas. Datos válidos de partida en `supplier_data` e `incident_data` (`helpers.py` de cada carpeta). `raises_api_error` se movió a `tests/helpers.py`, compartido por las tres baterías.

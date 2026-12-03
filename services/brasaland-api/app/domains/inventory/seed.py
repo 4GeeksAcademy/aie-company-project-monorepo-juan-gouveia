@@ -24,6 +24,7 @@ from sqlmodel import Session, func, select
 
 from app.core.config import ConfigError
 from app.core.database import get_engine, init_db
+from app.domains.inventory.links import link_entries
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
 from app.domains.inventory.schemas import IngredientCreate, IngredientEntryCreate, IngredientExitCreate
 from app.domains.users.database import AuthStore, get_auth_db_path
@@ -98,6 +99,9 @@ def seed(session: Session, user_uuid: str) -> SeedResult | None:
         for data in EXITS_SEED
     ]
     session.add_all(entries + exits)
+    session.flush()
+    # Une las entradas a su proveedor del directorio, si está (PR 6), como hace la API al registrarlas.
+    link_entries(session)
     session.commit()
     return SeedResult(ingredients=len(ingredients), entries=len(entries), exits=len(exits))
 

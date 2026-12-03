@@ -41,8 +41,9 @@ def test_ingredient_has_briefing_columns_and_no_stock_column(inventory_engine):
 
 def test_order_tables_have_briefing_columns(inventory_engine):
     common = {"id", "ingredient_id", "quantity", "location_id", "created_at", "user_uuid"}
-    # unit_cost y waste_reason: brechas B5 y B6 del plan de telemetría.
-    assert columns(inventory_engine, "ingredient_entries") == common | {"supplier_name", "unit_cost"}
+    # unit_cost y waste_reason: brechas B5 y B6 del plan de telemetría; supplier_id: unión con el
+    # directorio de proveedores (PR 6). Los campos del briefing siguen todos.
+    assert columns(inventory_engine, "ingredient_entries") == common | {"supplier_name", "supplier_id", "unit_cost"}
     assert columns(inventory_engine, "ingredient_exits") == common | {"reason", "waste_reason"}
 
 
@@ -53,12 +54,14 @@ def test_new_telemetry_columns_accept_null_for_existing_rows(inventory_engine):
         for column in inspect(inventory_engine).get_columns(table)
     }
     assert nullable[("ingredient_entries", "unit_cost")] is True
+    assert nullable[("ingredient_entries", "supplier_id")] is True
     assert nullable[("ingredient_exits", "waste_reason")] is True
 
 
 @pytest.mark.parametrize("table", ["ingredient_entries", "ingredient_exits"])
 def test_only_foreign_key_of_orders_is_the_ingredient(inventory_engine, table):
-    # user_uuid y location_id no son FK: los usuarios viven en TinyDB y los locales van aparte.
+    # user_uuid y location_id no son FK: los usuarios viven en TinyDB y los locales van aparte. La FK de
+    # supplier_id a `suppliers` está solo en la migración 009 (tabla con registro propio).
     foreign_keys = inspect(inventory_engine).get_foreign_keys(table)
     assert [(fk["constrained_columns"], fk["referred_table"]) for fk in foreign_keys] == [
         (["ingredient_id"], "ingredients")
