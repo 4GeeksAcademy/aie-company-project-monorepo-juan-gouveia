@@ -36,6 +36,8 @@ module.exports = {
     "lib/auth/api-errors.ts",
     "lib/api-client.ts",
     "lib/format.ts",
+    // Sesión en cookie del intermediario (PR 7a).
+    "lib/bff/**/*.ts",
     "lib/error-message.ts",
     // Servicio de telemetría (captura de eventos). El catálogo es generado: lo comprueba catalog.test.ts.
     "lib/telemetry/**/*.ts",

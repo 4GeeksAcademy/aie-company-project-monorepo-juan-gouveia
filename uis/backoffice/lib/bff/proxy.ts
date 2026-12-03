@@ -1,11 +1,17 @@
 // Reenvío del intermediario (Backend for Frontend) a la API de Brasaland. Solo reenvía la petición:
 // no aplica reglas de negocio ni decide permisos (propuesta 5.2). Así la URL de la API es una variable
-// de servidor y el navegador no necesita CORS. El token JWT lo envía el navegador en Authorization
-// (ticket AUTH-02) y se reenvía tal cual; la API es quien lo valida.
+// de servidor y el navegador no necesita CORS.
+//
+// Sesión (PR 7a): el token JWT vive en la cookie httpOnly de lib/bff/session.ts y el intermediario lo
+// añade en `Authorization: Bearer`; la API es quien lo valida. Mientras el cliente siga guardándolo en
+// localStorage (hasta la fase 2), sin cookie se reenvía el `Authorization` del navegador. Las escrituras
+// que no vienen del propio backoffice se rechazan antes de llegar a la API (CSRF).
 //
 // Lo usan las rutas de app/api/: el catch-all (todo /api/v1) y las del reporte técnico de telemetría,
 // del estado de las tareas (/tasks) y del reporte semanal (/reporting),
-// que la API sirve fuera de /api/v1. Solo se ejecuta en el servidor.
+// que la API sirve fuera de /api/v1, y las de la sesión (app/api/auth/). Solo se ejecuta en el servidor.
+
+import { isSameOriginWrite, readSessionToken, sessionCookie } from "@/lib/bff/session";
 
 // Si la API no responde en este tiempo, se corta la petición y se responde 504: el navegador no
 // se queda esperando indefinidamente.
@@ -15,7 +21,7 @@ const API_TIMEOUT_MS = 15_000;
 // x-request-id: correlación de la telemetría (el navegador lo crea, la API lo registra y lo devuelve).
 // x-cache: HIT o MISS de las cachés de la API (inventario, locales y reporte semanal), para `api_latency_recorded`.
 // x-total-count: total de los listados paginados (GET /incidents y GET /inventory/orders), sin `limit` ni `offset`.
-const REQUEST_HEADERS = ["content-type", "accept", "authorization", "x-request-id"];
+const REQUEST_HEADERS = ["content-type", "accept", "x-request-id"];
 const RESPONSE_HEADERS = ["content-type", "content-disposition", "x-request-id", "x-cache", "x-total-count"];
 
 function errorResponse(status: number, code: string, message: string) {
@@ -40,52 +46,130 @@ function pickHeaders(source: Headers, names: string[]) {
   return headers;
 }
 
-// Reenvía `request` a la URL que `buildTarget` construye a partir de API_BASE_URL (sin barra final).
+// Cabeceras que se envían a la API: las de REQUEST_HEADERS y el token de la sesión.
+function apiHeaders(request: Request): Headers {
+  const headers = pickHeaders(request.headers, REQUEST_HEADERS);
+  const token = readSessionToken(request);
+  if (token) {
+    headers.set("authorization", `Bearer ${token}`);
+  } else {
+    // Transición (fase 1): el cliente aún envía el token de localStorage.
+    const fromBrowser = request.headers.get("authorization");
+    if (fromBrowser) headers.set("authorization", fromBrowser);
+  }
+  return headers;
+}
+
+// Resultado de llamar a la API: su respuesta, o la respuesta de error que hay que devolver al navegador.
+export type ApiCall = { ok: true; upstream: Response } | { ok: false; response: Response };
+
+// Llama a la URL que `buildTarget` construye a partir de API_BASE_URL (sin barra final).
 // `route` es el método y la ruta sin query, solo para el log.
-export async function proxyToApi(
+export async function callApi(
   request: Request,
   buildTarget: (apiBaseUrl: string) => string,
   route: string,
-): Promise<Response> {
+): Promise<ApiCall> {
+  if (!isSameOriginWrite(request)) {
+    console.warn(`[BFF] ${route}: escritura rechazada, no viene del backoffice.`);
+    return {
+      ok: false,
+      response: errorResponse(403, "cross_site_request", "La petición no viene del backoffice. Recarga la página e inténtalo de nuevo."),
+    };
+  }
+
   const apiBaseUrl = process.env.API_BASE_URL;
   if (!apiBaseUrl) {
     // El detalle de configuración queda en el log del servidor; el usuario recibe un mensaje genérico.
     console.error("[BFF] Falta la variable de entorno API_BASE_URL; defínela en .env.local (ver README).");
-    return errorResponse(
-      500,
-      "api_not_configured",
-      "El servicio no está disponible en este momento. Inténtalo más tarde y, si continúa, avisa al equipo técnico.",
-    );
+    return {
+      ok: false,
+      response: errorResponse(
+        500,
+        "api_not_configured",
+        "El servicio no está disponible en este momento. Inténtalo más tarde y, si continúa, avisa al equipo técnico.",
+      ),
+    };
   }
 
   const target = buildTarget(apiBaseUrl.replace(/\/$/, ""));
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
 
-  let upstream: Response;
   try {
-    upstream = await fetch(target, {
+    const upstream = await fetch(target, {
       method: request.method,
-      headers: pickHeaders(request.headers, REQUEST_HEADERS),
+      headers: apiHeaders(request),
       // El cuerpo se reenvía tal cual; content-type conserva el boundary del multipart.
       body: hasBody ? await request.arrayBuffer() : undefined,
       cache: "no-store",
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
+    return { ok: true, upstream };
   } catch (error) {
     // Se registran el método, la ruta (sin query) y el tipo de error; nunca cabeceras ni cuerpo,
     // que pueden llevar el token o datos personales.
     if (error instanceof DOMException && error.name === "TimeoutError") {
       console.error(`[BFF] ${route}: la API no respondió en ${API_TIMEOUT_MS / 1000} s.`);
-      return errorResponse(504, "api_timeout", "La API tarda demasiado en responder. Inténtalo de nuevo en unos minutos.");
+      return {
+        ok: false,
+        response: errorResponse(504, "api_timeout", "La API tarda demasiado en responder. Inténtalo de nuevo en unos minutos."),
+      };
     }
     console.error(`[BFF] ${route}: no se pudo conectar con la API. ${describeFetchError(error)}`);
-    return errorResponse(502, "api_unavailable", "La API de Brasaland no está disponible. Inténtalo más tarde.");
+    return {
+      ok: false,
+      response: errorResponse(502, "api_unavailable", "La API de Brasaland no está disponible. Inténtalo más tarde."),
+    };
   }
+}
 
+// Respuesta de la API tal cual, con las cabeceras de RESPONSE_HEADERS.
+function passThrough(upstream: Response): Response {
   return new Response(upstream.body, {
     status: upstream.status,
     headers: pickHeaders(upstream.headers, RESPONSE_HEADERS),
   });
+}
+
+// Reenvía `request` a la API y devuelve su respuesta (o el error del intermediario).
+export async function proxyToApi(
+  request: Request,
+  buildTarget: (apiBaseUrl: string) => string,
+  route: string,
+): Promise<Response> {
+  const call = await callApi(request, buildTarget, route);
+  return call.ok ? passThrough(call.upstream) : call.response;
+}
+
+// Reenvía una petición cuya respuesta correcta trae un token (`access_token`: login y cambio de
+// contraseña) y lo guarda en la cookie de sesión. Los errores de la API pasan tal cual.
+// Transición (fase 1): el cuerpo aún incluye el token, porque el cliente lo guarda en localStorage.
+export async function proxyAndStartSession(
+  request: Request,
+  buildTarget: (apiBaseUrl: string) => string,
+  route: string,
+): Promise<Response> {
+  const call = await callApi(request, buildTarget, route);
+  if (!call.ok) return call.response;
+  const { upstream } = call;
+  if (!upstream.ok) return passThrough(upstream);
+
+  let body: Record<string, unknown>;
+  try {
+    body = await upstream.json();
+  } catch {
+    console.error(`[BFF] ${route}: la API respondió sin un JSON válido.`);
+    return errorResponse(502, "invalid_api_response", "No se pudo iniciar la sesión. Inténtalo de nuevo.");
+  }
+  const token = body.access_token;
+  if (typeof token !== "string" || !token) {
+    console.error(`[BFF] ${route}: la respuesta de la API no trae access_token.`);
+    return errorResponse(502, "invalid_api_response", "No se pudo iniciar la sesión. Inténtalo de nuevo.");
+  }
+
+  const headers = pickHeaders(upstream.headers, RESPONSE_HEADERS);
+  headers.set("set-cookie", sessionCookie(request, token));
+  return Response.json(body, { status: upstream.status, headers });
 }
 
 // Origen de la API (protocolo, host y puerto) a partir de API_BASE_URL, para las rutas que la API
