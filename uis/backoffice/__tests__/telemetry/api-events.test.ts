@@ -5,7 +5,7 @@ import { reportApiCall, reportApiError, resetApiEventThrottle, sampleRate, type 
 
 const track = jest.fn();
 jest.mock("@/lib/telemetry", () => ({ track: (...args: unknown[]) => track(...args) }));
-jest.mock("@/lib/auth/token", () => ({ getToken: () => null, readTokenClaims: () => null }));
+jest.mock("@/lib/auth/session", () => ({ getSessionClaims: () => null, forgetSession: jest.fn(), endServerSession: jest.fn() }));
 jest.mock("@/lib/telemetry/session", () => ({ currentUserRole: () => "user" }));
 
 // requestId cuya muestra sale (últimos 4 hex = 0x000a → 10 % 10 = 0) y otro que no (0x0001).

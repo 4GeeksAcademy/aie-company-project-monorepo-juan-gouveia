@@ -1,4 +1,5 @@
 import { apiJson, apiJsonWithRequestId, jsonBody } from "@/lib/api-client";
+import { rememberSession } from "@/lib/auth/session";
 import {
   markLoginSucceeded,
   trackLoginFailed,
@@ -13,22 +14,24 @@ import type {
   ProfileFields,
   RegisteredUser,
   RegisterInput,
-  Token,
+  SessionStarted,
 } from "@/types/auth";
 
 // Telemetría de autenticación (lib/telemetry/auth-events.ts): se emite aquí y en SessionProvider,
 // nunca en cada página, y sin el email ni la contraseña escritos.
 
 // Login: un 401 aquí significa "credenciales incorrectas" y una cuenta desactivada se muestra
-// en el formulario, así que no deben cerrar ninguna sesión ni redirigir.
+// en el formulario, así que no deben cerrar ninguna sesión ni redirigir. Con éxito, el intermediario
+// ya guardó el token en la cookie; aquí se guardan sus datos públicos (lib/auth/session.ts).
 // Telemetría: `login_failed` con el motivo; `login_succeeded` al validar la sesión (necesita el rol).
-export async function login(email: string, password: string): Promise<Token> {
+export async function login(email: string, password: string): Promise<SessionStarted> {
   try {
-    const { data, requestId } = await apiJsonWithRequestId<Token>("/auth/login", {
+    const { data, requestId } = await apiJsonWithRequestId<SessionStarted>("/auth/login", {
       fallback: "no se pudo iniciar sesión",
       endSessionOnAuthError: false,
       ...jsonBody("POST", { email, password }),
     });
+    rememberSession(data.session);
     markLoginSucceeded(requestId);
     return data;
   } catch (err) {
@@ -99,14 +102,16 @@ export function validateResetToken(token: string): Promise<{ message: string }> 
 // --- Cambio de contraseña con sesión (AUTH-03) -------------------------------------------------
 
 // POST /auth/change-password: 400 si la contraseña actual no es correcta. Con éxito, las sesiones
-// anteriores dejan de valer y la respuesta trae el token que las sustituye. Un 401 (sesión caducada
-// o cerrada) sí cierra la sesión, como en el resto de la zona protegida.
+// anteriores dejan de valer y el intermediario guarda en la cookie el token que las sustituye; las
+// demás pestañas lo usan sin hacer nada, porque comparten la cookie. Un 401 (sesión caducada o
+// cerrada) sí cierra la sesión, como en el resto de la zona protegida.
 // Telemetría: `password_changed`.
 export async function changePassword(currentPassword: string, newPassword: string): Promise<PasswordChanged> {
   const { data, requestId } = await apiJsonWithRequestId<PasswordChanged>("/auth/change-password", {
     fallback: "no se pudo cambiar la contraseña",
     ...jsonBody("POST", { current_password: currentPassword, new_password: newPassword }),
   });
+  rememberSession(data.session);
   trackPasswordChanged(requestId);
   return data;
 }

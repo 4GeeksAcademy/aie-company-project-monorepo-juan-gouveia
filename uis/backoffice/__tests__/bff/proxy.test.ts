@@ -40,7 +40,7 @@ describe("proxyToApi", () => {
     expect(sentHeaders().get("authorization")).toBe("Bearer tok.en.cookie");
   });
 
-  it("la cookie manda sobre el Authorization del navegador", async () => {
+  it("con cookie, el Authorization del navegador no cuenta", async () => {
     fetchMock.mockResolvedValue(new Response("[]", { status: 200 }));
     const req = new Request("http://localhost:3001/api/suppliers", {
       headers: { cookie: `${SESSION_COOKIE}=de.la.cookie`, authorization: "Bearer de.local.storage" },
@@ -49,13 +49,13 @@ describe("proxyToApi", () => {
     expect(sentHeaders().get("authorization")).toBe("Bearer de.la.cookie");
   });
 
-  it("sin cookie, reenvía el Authorization del navegador (transición)", async () => {
+  it("ignora el Authorization que envíe el navegador", async () => {
     fetchMock.mockResolvedValue(new Response("[]", { status: 200 }));
     const req = new Request("http://localhost:3001/api/suppliers", {
-      headers: { authorization: "Bearer de.local.storage" },
+      headers: { authorization: "Bearer inyectado.por.un.script" },
     });
     await proxyToApi(req, target, "GET /suppliers");
-    expect(sentHeaders().get("authorization")).toBe("Bearer de.local.storage");
+    expect(sentHeaders().get("authorization")).toBeNull();
   });
 
   it("no reenvía las cookies a la API", async () => {
@@ -102,7 +102,8 @@ describe("proxyAndStartSession", () => {
   }
 
   it("guarda el token de la respuesta en la cookie httpOnly", async () => {
-    const token = jwt({ sub: "u1", exp: Math.floor(Date.now() / 1000) + 3600 });
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const token = jwt({ sub: "u1", iat: 1_700_000_000, exp });
     fetchMock.mockResolvedValue(
       Response.json({ access_token: token, token_type: "bearer" }, { headers: { "x-request-id": "r1" } }),
     );
@@ -112,6 +113,13 @@ describe("proxyAndStartSession", () => {
     expect(cookie.startsWith(`${SESSION_COOKIE}=${token};`)).toBe(true);
     expect(cookie).toContain("HttpOnly");
     expect(res.headers.get("x-request-id")).toBe("r1");
+    // Al navegador no le llega el token: solo sus datos públicos.
+    const body = await res.json();
+    expect(body).toEqual({
+      token_type: "bearer",
+      session: { user_id: "u1", issued_at: 1_700_000_000, expires_at: exp },
+    });
+    expect(JSON.stringify(body)).not.toContain(token);
   });
 
   it("deja pasar los errores de la API sin crear sesión", async () => {
@@ -122,6 +130,13 @@ describe("proxyAndStartSession", () => {
     expect(res.status).toBe(401);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect((await res.json()).error.code).toBe("invalid_credentials");
+  });
+
+  it("responde 502 si el token no trae sub", async () => {
+    fetchMock.mockResolvedValue(Response.json({ access_token: jwt({ exp: 1 }), token_type: "bearer" }));
+    const res = await proxyAndStartSession(loginRequest(), login, "POST /auth/login");
+    expect(res.status).toBe(502);
+    expect(res.headers.get("set-cookie")).toBeNull();
   });
 
   it("responde 502 si la respuesta correcta no trae token", async () => {

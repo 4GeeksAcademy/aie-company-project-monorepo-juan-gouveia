@@ -38,18 +38,35 @@ export function readSessionToken(request: Request): string | null {
   return null;
 }
 
-// Segundos de `exp` del JWT, leído sin verificar la firma: solo sirve para que la cookie caduque con
-// el token. Quien decide si el token vale es la API.
-export function tokenExpiry(token: string): number | null {
+// Datos públicos del JWT, leídos sin verificar la firma: `exp` para que la cookie caduque con el token,
+// y `sub` e `iat` para la telemetría del navegador (lib/auth/session.ts). Ninguno es secreto ni sirve
+// para decidir permisos: quien decide si el token vale es la API.
+export interface TokenClaims {
+  sub: string | null;
+  iat: number | null;
+  exp: number | null;
+}
+
+export function tokenClaims(token: string): TokenClaims | null {
   const payload = token.split(".")[1];
   if (!payload) return null;
   try {
     const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    const exp = (claims as { exp?: unknown } | null)?.exp;
-    return typeof exp === "number" ? exp : null;
+    if (typeof claims !== "object" || claims === null) return null;
+    const { sub, iat, exp } = claims as { sub?: unknown; iat?: unknown; exp?: unknown };
+    return {
+      sub: typeof sub === "string" && sub ? sub : null,
+      iat: typeof iat === "number" ? iat : null,
+      exp: typeof exp === "number" ? exp : null,
+    };
   } catch {
     return null;
   }
+}
+
+// Segundos de `exp` del JWT, o null si no lo tiene.
+export function tokenExpiry(token: string): number | null {
+  return tokenClaims(token)?.exp ?? null;
 }
 
 function cookieAttributes(request: Request, maxAge: number | null): string {

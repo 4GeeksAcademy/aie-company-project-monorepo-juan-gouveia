@@ -4,9 +4,10 @@ import { apiJsonWithTotal } from "@/lib/api-client";
 import { INCIDENT_PAGE_SIZE, listIncidents } from "@/lib/gestor-incidencias/api";
 import type { IncidentFilters } from "@/types/incident-manager";
 
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: jest.fn(),
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: jest.fn(),
 }));
 
 const fetchMock = jest.fn();

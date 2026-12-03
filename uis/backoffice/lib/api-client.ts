@@ -1,13 +1,14 @@
-import { clearToken, getToken } from "@/lib/auth/token";
+import { endServerSession, forgetSession } from "@/lib/auth/session";
 import { currentPath, LOGIN_PATH, loginUrl, type LoginReason } from "@/lib/auth/navigation";
 import { reportApiCall, reportApiError } from "@/lib/telemetry/api-events";
 import { uuidV4 } from "@/lib/telemetry/ids";
 import type { ApiErrorBody, ApiFieldError } from "@/types/api";
 
 // Cliente común para la API de Brasaland. Las rutas son las del intermediario
-// (app/api/[...path]/route.ts), que las reenvía a API_BASE_URL con la cabecera Authorization.
-// El tracker (lib/talento/api.ts) no usa apiFetch: llama a una API de terceros que no debe recibir el
-// token. Sí reutiliza errorFromStatus y readJson para que sus errores se muestren igual.
+// (app/api/[...path]/route.ts), que las reenvía a API_BASE_URL. El navegador no envía el token: va
+// en la cookie httpOnly de la sesión y el intermediario lo añade (PR 7a).
+// El tracker (lib/talento/api.ts) no usa apiFetch: llama a una API de terceros. Sí reutiliza
+// errorFromStatus y readJson para que sus errores se muestren igual.
 const BFF_PREFIX = "/api";
 
 // Correlación (telemetría, decisión C9): cada llamada lleva un UUID propio en esta cabecera. El BFF
@@ -88,14 +89,17 @@ function clientErrorMessage(status: number, fallback: string): string {
 
 // 401: falta el token, es inválido o caducó. 403 `inactive_user`: la cuenta se desactivó.
 // Los demás 403 (`forbidden`) son un error normal y no cierran la sesión.
-function sessionEndReason(error: ApiError): LoginReason | null {
+export function sessionEndReason(error: ApiError): LoginReason | null {
   if (error.status === 401) return "expired";
   if (error.status === 403 && error.code === "inactive_user") return "inactive";
   return null;
 }
 
+// Borra la cookie (una cuenta desactivada aún tiene un token con firma válida) y los datos de la
+// sesión, y lleva al login con el motivo.
 function endSession(reason: LoginReason) {
-  clearToken();
+  void endServerSession();
+  forgetSession();
   if (window.location.pathname === LOGIN_PATH) return;
   window.location.replace(loginUrl(currentPath(), reason));
 }
@@ -116,8 +120,6 @@ async function send(path: string, options: ApiRequestOptions): Promise<{ res: Re
   const method = (init.method ?? "GET").toUpperCase();
 
   const requestHeaders = new Headers(headers);
-  const token = getToken();
-  if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
   const requestId = uuidV4();
   requestHeaders.set(REQUEST_ID_HEADER, requestId);
 

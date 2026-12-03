@@ -2,9 +2,10 @@
 // y un error de la API conserva el de su llamada. `fetch` está simulado: no hay red.
 import { ApiError, apiFetch, REQUEST_ID_HEADER } from "@/lib/api-client";
 
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => null,
-  clearToken: jest.fn(),
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: jest.fn(),
 }));
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

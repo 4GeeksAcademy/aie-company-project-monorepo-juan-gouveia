@@ -14,9 +14,10 @@ import {
 import type { Ingredient } from "@/types/inventory";
 import type { Location } from "@/types/locations";
 
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: jest.fn(),
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: jest.fn(),
 }));
 
 const fetchMock = jest.fn();
@@ -34,14 +35,14 @@ const BEEF: Ingredient = { id: 1, name: "Falda de ternera", sku: "BRS-BEEF-001",
 const PORK: Ingredient = { id: 2, name: "Costilla de cerdo", sku: "BRS-PORK-001", unit: "kg", category: "meat", country: "US", current_stock: 32, stock_by_location: [] };
 
 describe("listLocations", () => {
-  it("pide el catálogo al intermediario con el token", async () => {
+  it("pide el catálogo al intermediario sin el token (va en la cookie)", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify(LOCATIONS), { status: 200, headers: { "Content-Type": "application/json" } }));
 
     await expect(listLocations()).resolves.toEqual(LOCATIONS);
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/locations");
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(new Headers(init.headers).get("Authorization")).toBeNull();
   });
 });
 

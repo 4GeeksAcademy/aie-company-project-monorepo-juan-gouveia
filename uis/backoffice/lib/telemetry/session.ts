@@ -1,4 +1,4 @@
-import { getToken, readTokenClaims } from "@/lib/auth/token";
+import { getSessionClaims } from "@/lib/auth/session";
 import type { Role } from "@/types/auth";
 import { uuidV4 } from "@/lib/telemetry/ids";
 
@@ -6,12 +6,13 @@ import { uuidV4 } from "@/lib/telemetry/ids";
 //
 // - `sessionId` nace al iniciar sesión y vive en sessionStorage: sobrevive a una recarga (F5) pero
 //   es propio de cada pestaña. Una pestaña nueva con la sesión ya iniciada crea el suyo.
-// - Sin token (vistas públicas, sesión cerrada o caducada) no hay sesión: `sessionId` es null y el
-//   guardado se borra, así que el siguiente login empieza una sesión nueva.
-// - Si el token es de otra cuenta, también empieza una sesión nueva.
-// - `userId` es el `sub` del token: el UUID de la cuenta, nunca el email ni el nombre.
+// - Sin sesión (vistas públicas, sesión cerrada o caducada) no hay sesión de telemetría: `sessionId`
+//   es null y el guardado se borra, así que el siguiente login empieza una sesión nueva.
+// - Si la sesión es de otra cuenta, también empieza una sesión nueva.
+// - `userId` es el `sub` del token: el UUID de la cuenta, nunca el email ni el nombre. El token está en
+//   la cookie httpOnly; `sub` sale de los datos públicos que guarda lib/auth/session.ts (PR 7a).
 //
-// No hace falta llamar a nada al iniciar o cerrar sesión: se deduce del token en cada evento.
+// No hace falta llamar a nada al iniciar o cerrar sesión: se deduce de esos datos en cada evento.
 //
 // El rol (`user_role` de varios eventos) y el local de la cuenta (`location_id` de
 // `direct_stock_edit_rejected`, PR 5) no están en el token: SessionProvider los guarda con
@@ -66,9 +67,9 @@ function write(store: Storage | null, session: StoredSession | null): void {
   }
 }
 
-// Sesión guardada de la cuenta del token, creándola si hace falta; null si no hay token.
+// Sesión guardada de la cuenta de la sesión, creándola si hace falta; null si no hay sesión.
 function activeSession(now: number): StoredSession | null {
-  const claims = readTokenClaims(getToken());
+  const claims = getSessionClaims();
   const store = storage();
   if (!claims) {
     write(store, null);
@@ -82,7 +83,7 @@ function activeSession(now: number): StoredSession | null {
   return stored;
 }
 
-// Sesión del momento, creada o descartada según el token.
+// Sesión del momento, creada o descartada según la sesión del navegador.
 export function currentSession(now: number = Date.now()): TelemetrySession {
   const stored = activeSession(now);
   if (!stored) return NO_SESSION;

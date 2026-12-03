@@ -6,9 +6,10 @@ import { recorderText } from "@/lib/proveedores/labels";
 import { entriesText, linesFor } from "@/lib/proveedores/purchases";
 import type { PurchaseLine } from "@/types/supplier";
 
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: jest.fn(),
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: jest.fn(),
 }));
 
 const fetchMock = jest.fn();

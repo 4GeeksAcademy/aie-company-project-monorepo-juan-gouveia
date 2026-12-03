@@ -1,6 +1,6 @@
 // Intermediario del estado de una tarea (ticket #DEV-55): /api/tasks/{taskId} → <origen de la API>/tasks/{taskId}.
 // La API sirve /tasks fuera de /api/v1, así que el catch-all (que reenvía a API_BASE_URL) no llega.
-// Solo GET. El token se reenvía tal cual; la API solo responde a quien encoló la tarea o a un admin.
+// Solo GET. El intermediario añade el token de la cookie; la API solo responde a quien encoló la tarea o a un admin.
 
 import { apiOrigin, proxyToApi } from "@/lib/bff/proxy";
 

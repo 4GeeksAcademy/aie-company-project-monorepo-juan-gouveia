@@ -1,5 +1,5 @@
 import type { ApiError } from "@/lib/api-client";
-import { getToken, readTokenClaims } from "@/lib/auth/token";
+import { getSessionClaims } from "@/lib/auth/session";
 import { track } from "@/lib/telemetry";
 import { withRequestId } from "@/lib/telemetry/request-context";
 import { apiRouteTemplate } from "@/lib/telemetry/routes";
@@ -80,7 +80,8 @@ export function reportApiCall(call: ApiCall, status: number, cacheHeader: string
 
 function trackSessionRejection(call: ApiCall, error: ApiError, now: number): void {
   if (error.status !== 401) return;
-  const claims = readTokenClaims(getToken());
+  // `sub` e `iat` del token de la cookie, que el navegador guarda al iniciar sesión (lib/auth/session.ts).
+  const claims = getSessionClaims();
   const tokenKey = `${claims?.sub ?? "?"}:${claims?.iat ?? "?"}`;
   const route = apiRouteTemplate(call.path);
   if (error.code === "token_expired" && firstInWindow(`expired:${tokenKey}`, 60_000, now)) {
@@ -199,7 +200,7 @@ function trackConnectionOrApiError(call: ApiCall, error: ApiError, now: number):
   if (error.status >= 400 && error.status < 500 && ERROR_CODE.test(error.code)) {
     // Un mismo (ruta, código, usuario) como máximo una vez cada 10 s.
     const route = apiRouteTemplate(call.path);
-    const user = readTokenClaims(getToken())?.sub ?? "";
+    const user = getSessionClaims()?.sub ?? "";
     if (firstInWindow(`error:${route}:${error.code}:${user}`, 10_000, now)) {
       track("api_error_returned", { method: call.method, route, status_code: error.status, error_code: error.code });
     }

@@ -1,5 +1,5 @@
 import { ApiError } from "@/lib/api-client";
-import { readTokenClaims } from "@/lib/auth/token";
+import { readTokenClaims } from "@/lib/auth/jwt";
 import { track } from "@/lib/telemetry";
 import { withRequestId } from "@/lib/telemetry/request-context";
 import { pageRouteTemplate } from "@/lib/telemetry/routes";
@@ -68,7 +68,7 @@ export function trackLoginFailed(error: unknown): void {
 }
 
 // --- logout_completed ---------------------------------------------------------------------------
-// Antes de borrar el token: después ya no hay sesión de la que medir la duración.
+// Antes de olvidar la sesión: después ya no hay sesión de la que medir la duración.
 
 export function trackLogout(now: number = Date.now()): void {
   try {

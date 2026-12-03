@@ -7,7 +7,6 @@ import FormAlert from "@/components/auth/FormAlert";
 import { ApiError } from "@/lib/api-client";
 import { changePassword } from "@/lib/auth/api";
 import { formErrorsFromApi } from "@/lib/auth/api-errors";
-import { setToken } from "@/lib/auth/token";
 import {
   MIN_PASSWORD_LENGTH,
   mergeFieldErrors,
@@ -22,8 +21,8 @@ const EMPTY: ChangePasswordValues = { currentPassword: "", newPassword: "", conf
 const API_FIELDS = ["current_password", "new_password"] as const;
 
 // Cambio de contraseña con sesión (ticket AUTH-03). La nueva y su confirmación deben coincidir antes
-// de llamar a la API. Con éxito, la API invalida los tokens anteriores y devuelve uno nuevo, que se
-// guarda para seguir en la sesión; las demás pestañas lo leen de localStorage.
+// de llamar a la API. Con éxito, la API invalida los tokens anteriores y el intermediario guarda el
+// nuevo en la cookie de la sesión, que comparten todas las pestañas.
 export default function ChangePasswordForm() {
   const [values, setValues] = useState<ChangePasswordValues>(EMPTY);
   const [attempted, setAttempted] = useState(false);
@@ -48,8 +47,7 @@ export default function ChangePasswordForm() {
     setSubmitting(true);
     setApiFields({});
     try {
-      const result = await changePassword(values.currentPassword, values.newPassword);
-      setToken(result.access_token);
+      await changePassword(values.currentPassword, values.newPassword);
       setValues(EMPTY);
       setAttempted(false);
       setMessage({ tone: "success", text: "Contraseña actualizada." });

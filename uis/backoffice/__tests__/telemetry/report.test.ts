@@ -20,17 +20,18 @@ import {
 } from "@/lib/telemetry-report";
 import type { TelemetryReport } from "@/types/telemetry-report";
 
-const clearToken = jest.fn();
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: () => clearToken(),
+const forgetSession = jest.fn();
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: () => forgetSession(),
 }));
 
 const fetchMock = jest.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();
-  clearToken.mockReset();
+  forgetSession.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
@@ -136,7 +137,7 @@ describe("getTelemetryReport", () => {
     expect(url).toBe("/api/telemetry/report");
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ start_date: "2026-11-14", end_date: "2026-11-17" });
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(new Headers(init.headers).get("Authorization")).toBeNull();
     expect(fetchMock.mock.calls.slice(1).map(([u]) => u)).toEqual(Array(3).fill(`/api/tasks/${TASK_ID}`));
   });
 
@@ -171,7 +172,7 @@ describe("getTelemetryReport", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error.code).toBe("report_failed");
     expect(error.message).toMatch(/No se pudo calcular el reporte técnico \(OperationalError: connection refused\)/);
-    expect(clearToken).not.toHaveBeenCalled();
+    expect(forgetSession).not.toHaveBeenCalled();
   });
 
   it("a los 3 minutos sin terminar deja de consultar y avisa de que tarda más de lo normal", async () => {
@@ -212,7 +213,7 @@ describe("getTelemetryReport", () => {
       message: ADMIN_ONLY_MESSAGE,
       status: 403,
     });
-    expect(clearToken).not.toHaveBeenCalled();
+    expect(forgetSession).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

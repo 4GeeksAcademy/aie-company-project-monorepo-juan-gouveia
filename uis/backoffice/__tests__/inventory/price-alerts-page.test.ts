@@ -16,17 +16,18 @@ import {
 import { KPIS } from "@/lib/weekly-report";
 import type { PriceAlert } from "@/types/inventory";
 
-const clearToken = jest.fn();
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: () => clearToken(),
+const forgetSession = jest.fn();
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: () => forgetSession(),
 }));
 
 const fetchMock = jest.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();
-  clearToken.mockReset();
+  forgetSession.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
@@ -76,7 +77,7 @@ describe("priceAlertsQuery", () => {
 });
 
 describe("listPriceAlerts", () => {
-  it("pide las alertas al intermediario con el token", async () => {
+  it("pide las alertas al intermediario sin el token (va en la cookie)", async () => {
     const alerts = [alert()];
     fetchMock.mockResolvedValue(jsonResponse(alerts));
 
@@ -84,7 +85,7 @@ describe("listPriceAlerts", () => {
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/inventory/price-alerts?environment=staging&days=7&direction=down&country=CO");
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(new Headers(init.headers).get("Authorization")).toBeNull();
   });
 
   it("sin entorno explícito usa el de la telemetría del backoffice (development en las pruebas)", async () => {
@@ -102,7 +103,7 @@ describe("listPriceAlerts", () => {
       message: PRICE_ALERTS_READERS_ONLY_MESSAGE,
       status: 403,
     });
-    expect(clearToken).not.toHaveBeenCalled();
+    expect(forgetSession).not.toHaveBeenCalled();
   });
 
   it("los demás errores llegan con el mensaje de la API", async () => {

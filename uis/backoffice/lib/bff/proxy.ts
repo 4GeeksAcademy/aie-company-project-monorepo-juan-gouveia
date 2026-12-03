@@ -3,15 +3,15 @@
 // de servidor y el navegador no necesita CORS.
 //
 // Sesión (PR 7a): el token JWT vive en la cookie httpOnly de lib/bff/session.ts y el intermediario lo
-// añade en `Authorization: Bearer`; la API es quien lo valida. Mientras el cliente siga guardándolo en
-// localStorage (hasta la fase 2), sin cookie se reenvía el `Authorization` del navegador. Las escrituras
-// que no vienen del propio backoffice se rechazan antes de llegar a la API (CSRF).
+// añade en `Authorization: Bearer`; la API es quien lo valida. El token nunca llega al navegador, y un
+// `Authorization` que envíe el navegador se ignora. Las escrituras que no vienen del propio backoffice
+// se rechazan antes de llegar a la API (CSRF).
 //
 // Lo usan las rutas de app/api/: el catch-all (todo /api/v1) y las del reporte técnico de telemetría,
 // del estado de las tareas (/tasks) y del reporte semanal (/reporting),
 // que la API sirve fuera de /api/v1, y las de la sesión (app/api/auth/). Solo se ejecuta en el servidor.
 
-import { isSameOriginWrite, readSessionToken, sessionCookie } from "@/lib/bff/session";
+import { isSameOriginWrite, readSessionToken, sessionCookie, tokenClaims } from "@/lib/bff/session";
 
 // Si la API no responde en este tiempo, se corta la petición y se responde 504: el navegador no
 // se queda esperando indefinidamente.
@@ -50,13 +50,7 @@ function pickHeaders(source: Headers, names: string[]) {
 function apiHeaders(request: Request): Headers {
   const headers = pickHeaders(request.headers, REQUEST_HEADERS);
   const token = readSessionToken(request);
-  if (token) {
-    headers.set("authorization", `Bearer ${token}`);
-  } else {
-    // Transición (fase 1): el cliente aún envía el token de localStorage.
-    const fromBrowser = request.headers.get("authorization");
-    if (fromBrowser) headers.set("authorization", fromBrowser);
-  }
+  if (token) headers.set("authorization", `Bearer ${token}`);
   return headers;
 }
 
@@ -142,8 +136,9 @@ export async function proxyToApi(
 }
 
 // Reenvía una petición cuya respuesta correcta trae un token (`access_token`: login y cambio de
-// contraseña) y lo guarda en la cookie de sesión. Los errores de la API pasan tal cual.
-// Transición (fase 1): el cuerpo aún incluye el token, porque el cliente lo guarda en localStorage.
+// contraseña) y lo guarda en la cookie de sesión. Al navegador le llega el resto del cuerpo sin el
+// token y, en `session`, sus datos públicos para la telemetría: `user_id` (el `sub`), `issued_at` y
+// `expires_at` (segundos). Los errores de la API pasan tal cual.
 export async function proxyAndStartSession(
   request: Request,
   buildTarget: (apiBaseUrl: string) => string,
@@ -161,15 +156,17 @@ export async function proxyAndStartSession(
     console.error(`[BFF] ${route}: la API respondió sin un JSON válido.`);
     return errorResponse(502, "invalid_api_response", "No se pudo iniciar la sesión. Inténtalo de nuevo.");
   }
-  const token = body.access_token;
-  if (typeof token !== "string" || !token) {
-    console.error(`[BFF] ${route}: la respuesta de la API no trae access_token.`);
+  const { access_token: token, ...rest } = body;
+  const claims = typeof token === "string" && token ? tokenClaims(token) : null;
+  if (typeof token !== "string" || !claims?.sub) {
+    console.error(`[BFF] ${route}: la respuesta de la API no trae un access_token válido.`);
     return errorResponse(502, "invalid_api_response", "No se pudo iniciar la sesión. Inténtalo de nuevo.");
   }
 
   const headers = pickHeaders(upstream.headers, RESPONSE_HEADERS);
   headers.set("set-cookie", sessionCookie(request, token));
-  return Response.json(body, { status: upstream.status, headers });
+  const session = { user_id: claims.sub, issued_at: claims.iat, expires_at: claims.exp };
+  return Response.json({ ...rest, session }, { status: upstream.status, headers });
 }
 
 // Origen de la API (protocolo, host y puerto) a partir de API_BASE_URL, para las rutas que la API

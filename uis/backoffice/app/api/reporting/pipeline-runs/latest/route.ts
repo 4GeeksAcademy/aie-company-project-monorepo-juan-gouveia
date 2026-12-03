@@ -1,5 +1,5 @@
 // Intermediario de la última corrida del pipeline: /api/reporting/pipeline-runs/latest → <origen de la API>/reporting/pipeline-runs/latest.
-// Fuera de /api/v1, como el reporte semanal. Solo GET; el token se reenvía tal cual y la API exige rol
+// Fuera de /api/v1, como el reporte semanal. Solo GET; el intermediario añade el token de la cookie y la API exige rol
 // admin o manager.
 
 import { apiOrigin, proxyToApi } from "@/lib/bff/proxy";
