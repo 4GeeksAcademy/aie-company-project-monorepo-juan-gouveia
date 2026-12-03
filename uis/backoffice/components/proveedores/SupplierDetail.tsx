@@ -7,7 +7,7 @@ import RetryableError from "@/components/RetryableError";
 import { useRateHistory } from "@/hooks/useRateHistory";
 import { useSupplierPurchases } from "@/hooks/useSupplierPurchases";
 import { formatDateTime } from "@/lib/format";
-import { formatRate } from "@/lib/proveedores/labels";
+import { formatRate, recorderText } from "@/lib/proveedores/labels";
 import type { Supplier } from "@/types/supplier";
 
 interface SupplierDetailProps {
@@ -37,7 +37,10 @@ export default function SupplierDetail({ supplier }: SupplierDetailProps) {
                     {formatRate(change.rate_per_unit, change.currency)}
                     {index === 0 && <span className="ml-2 text-xs font-normal text-green-700">vigente</span>}
                   </span>
-                  <span className="text-gray-700">{formatDateTime(change.recorded_at)}</span>
+                  <span className="text-right text-gray-700">
+                    {formatDateTime(change.recorded_at)}
+                    <span className="block text-xs text-gray-600">{recorderText(change)}</span>
+                  </span>
                 </li>
               ))}
             </ol>

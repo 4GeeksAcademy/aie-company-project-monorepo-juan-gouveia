@@ -27,7 +27,7 @@ MIAMI = "Miami Meat Distributors LLC"
 
 @pytest.fixture
 def admin(make_user):
-    user, headers = make_user("compras@brasaland.com", role=Role.ADMIN)
+    user, headers = make_user("compras@brasaland.com", role=Role.ADMIN, name="Equipo de Compras")
     return user, headers
 
 
@@ -103,9 +103,11 @@ def test_rate_history_starts_with_the_creation_and_adds_each_change(api, admin):
 
     history = api.get(f"{SUPPLIERS}/{created['id']}/rate-history", headers=headers).json()
 
-    assert [(item["rate_per_unit"], item["currency"], item["recorded_by"]) for item in history] == [
-        (4500.0, "COP", user.id),
-        (4200.0, "COP", user.id),
+    assert [
+        (item["rate_per_unit"], item["currency"], item["recorded_by"], item["recorded_by_name"]) for item in history
+    ] == [
+        (4500.0, "COP", user.id, "Equipo de Compras"),
+        (4200.0, "COP", user.id, "Equipo de Compras"),
     ]
     assert history[0]["recorded_at"] >= history[1]["recorded_at"]
 
@@ -113,9 +115,20 @@ def test_rate_history_starts_with_the_creation_and_adds_each_change(api, admin):
 def test_seeded_suppliers_have_their_first_rate_without_author(api, headers, inventory_engine):
     history = api.get(f"{SUPPLIERS}/1/rate-history", headers=headers).json()
 
-    assert [(item["rate_per_unit"], item["recorded_by"]) for item in history] == [(28500.0, None)]
+    assert [(item["rate_per_unit"], item["recorded_by"], item["recorded_by_name"]) for item in history] == [
+        (28500.0, None, None)
+    ]
     with Session(inventory_engine) as session:
         assert len(session.exec(select(SupplierRateRow)).all()) == 15
+
+
+def test_rate_history_shows_no_name_when_the_profile_has_none(api, make_user):
+    user, headers = make_user("sin-nombre@brasaland.com", role=Role.ADMIN)
+    api.patch(f"{SUPPLIERS}/1/rate", json={"rate_per_unit": 29000.0}, headers=headers)
+
+    [latest, _] = api.get(f"{SUPPLIERS}/1/rate-history", headers=headers).json()
+
+    assert (latest["recorded_by"], latest["recorded_by_name"]) == (user.id, None)
 
 
 def test_rate_history_of_an_unknown_supplier_is_404(api, headers):

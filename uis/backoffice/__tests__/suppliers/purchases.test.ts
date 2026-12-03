@@ -2,6 +2,7 @@
 // intermediario (lib/proveedores/api.ts) y textos de la tabla de compras (lib/proveedores/purchases.ts).
 // `fetch` está simulado: no hay red.
 import { getPurchases, getRateHistory } from "@/lib/proveedores/api";
+import { recorderText } from "@/lib/proveedores/labels";
 import { entriesText, linesFor } from "@/lib/proveedores/purchases";
 import type { PurchaseLine } from "@/types/supplier";
 
@@ -16,7 +17,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
   fetchMock.mockResolvedValue(
-    new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } })
+    new Response(JSON.stringify([]), { status: 200, headers: { "Content-Type": "application/json" } }),
   );
 });
 
@@ -70,5 +71,25 @@ describe("textos de la tabla de compras", () => {
     const lines = [line({ supplier_id: 1 }), line({ supplier_id: 9, currency: "USD" }), line({ supplier_id: null })];
     expect(linesFor(lines, "COP").map((item) => item.supplier_id)).toEqual([1, null]);
     expect(linesFor(lines, "USD").map((item) => item.supplier_id)).toEqual([9]);
+  });
+});
+
+describe("recorderText", () => {
+  const change = { rate_per_unit: 28500, currency: "COP" as const, recorded_at: "2026-12-03T15:00:00Z" };
+
+  it("nombra a quien registró la tarifa", () => {
+    expect(recorderText({ ...change, recorded_by: "u-1", recorded_by_name: "Equipo de Compras" })).toBe(
+      "Por Equipo de Compras",
+    );
+  });
+
+  it("lo dice si el perfil no tiene nombre", () => {
+    expect(recorderText({ ...change, recorded_by: "u-1", recorded_by_name: null })).toBe(
+      "Por un usuario sin nombre en su perfil",
+    );
+  });
+
+  it("marca la tarifa inicial, que no tiene autor", () => {
+    expect(recorderText({ ...change, recorded_by: null, recorded_by_name: null })).toBe("Tarifa inicial, sin autor");
   });
 });

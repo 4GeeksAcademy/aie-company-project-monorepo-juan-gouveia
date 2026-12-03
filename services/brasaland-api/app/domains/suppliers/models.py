@@ -123,3 +123,8 @@ class RateChange(BaseModel):
     recorded_by: str | None = Field(
         description="UUID del usuario que la registró; null en el seed y en la copia desde TinyDB"
     )
+    recorded_by_name: str | None = Field(
+        default=None,
+        description="Nombre del perfil de quien la registró; null si no hay autor, la cuenta ya no existe o su "
+        "perfil no tiene nombre. Nunca el correo",
+    )

@@ -29,6 +29,8 @@ from app.domains.suppliers.models import (
 )
 from app.domains.suppliers.purchases import InvalidPeriod, PurchasesSummary, period, purchases
 from app.domains.suppliers.repository import SupplierRepository
+from app.domains.users.database import AuthStore
+from app.domains.users.dependencies import get_auth_store
 
 T = TypeVar("T")
 
@@ -148,13 +150,27 @@ def update_rate(
 
 
 @router.get("/{supplier_id}/rate-history", response_model=list[RateChange], responses=ERROR_RESPONSES)
-def rate_history(supplier_id: int, repository: SupplierRepository = Depends(get_repository)) -> list[RateChange]:
+def rate_history(
+    supplier_id: int,
+    repository: SupplierRepository = Depends(get_repository),
+    store: AuthStore = Depends(get_auth_store),
+) -> list[RateChange]:
     """Historial de tarifas del proveedor, de la más reciente a la más antigua.
 
     Empieza con la copia desde TinyDB (la tarifa vigente entonces) o con el alta; TinyDB no guardaba las anteriores.
+    `recorded_by_name` es el nombre del perfil de quien la registró (los usuarios siguen en TinyDB).
     """
     with database_errors():
-        return found(repository.rate_history(supplier_id), supplier_id)
+        history = found(repository.rate_history(supplier_id), supplier_id)
+    names: dict[str, str | None] = {}
+    for change in history:
+        if change.recorded_by is None:
+            continue
+        if change.recorded_by not in names:
+            profile = store.profiles.get_by_user_id(change.recorded_by)
+            names[change.recorded_by] = profile.name if profile else None
+        change.recorded_by_name = names[change.recorded_by]
+    return history
 
 
 @router.patch("/{supplier_id}/status", response_model=Supplier, responses=ERROR_RESPONSES)

@@ -1,4 +1,4 @@
-import type { Category, Country, Currency, SupplierStatus } from "@/types/supplier";
+import type { Category, Country, Currency, RateChange, SupplierStatus } from "@/types/supplier";
 
 // Se muestran los valores exactos del briefing; el texto de cada opción es el propio código.
 export const COUNTRY_OPTIONS: Record<Country, string> = {
@@ -35,4 +35,10 @@ export const CURRENCY_BY_COUNTRY: Record<Country, Currency> = {
 export function formatRate(rate: number, currency: Currency): string {
   const digits = currency === "USD" ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 2 };
   return `${rate.toLocaleString("en-US", digits)} ${currency}`;
+}
+
+// Quién registró una tarifa del historial (PR 6). Las del seed y de la copia desde TinyDB no tienen autor.
+export function recorderText(change: RateChange): string {
+  if (change.recorded_by === null) return "Tarifa inicial, sin autor";
+  return `Por ${change.recorded_by_name ?? "un usuario sin nombre en su perfil"}`;
 }

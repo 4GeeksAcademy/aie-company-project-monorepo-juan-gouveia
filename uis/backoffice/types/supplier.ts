@@ -46,6 +46,8 @@ export interface RateChange {
   recorded_at: string;
   // UUID de quien la registró; null en el seed y en la copia desde TinyDB.
   recorded_by: string | null;
+  // Nombre del perfil de quien la registró; null si no hay autor o su perfil no tiene nombre.
+  recorded_by_name: string | null;
 }
 
 // Compras de un proveedor en una moneda (GET /suppliers/purchases, PR 6).
