@@ -45,23 +45,20 @@ Todas las vistas exigen sesión salvo `/login`, `/register` (ticket AUTH-02), `/
 
 | Ruta | Vista |
 |---|---|
-| `/login` | Email y contraseña (con botón para mostrarla). Guarda el token y vuelve a la ruta de `?next=` (solo rutas internas), o a `/`. Muestra un aviso si la sesión caducó (`?reason=expired`), si la cuenta está desactivada (`?reason=inactive`) o tras restablecer la contraseña (`?reset=success`). Tiene el enlace "¿Olvidaste tu contraseña?" |
+| `/login` | Email y contraseña (con botón para mostrarla). Inicia la sesión (el intermediario guarda el token en la cookie) y vuelve a la ruta de `?next=` (solo rutas internas), o a `/`. Muestra un aviso si la sesión caducó (`?reason=expired`), si la cuenta está desactivada (`?reason=inactive`) o tras restablecer la contraseña (`?reset=success`). Tiene el enlace "¿Olvidaste tu contraseña?" |
 | `/register` | Email, contraseña (con botón para mostrarla) y perfil opcional (nombre y apellido, teléfono y dirección). Llama a `POST /users` y luego a `POST /auth/login`. Los errores de la API se muestran junto a cada campo |
 | `/forgot-password` | Email. Llama a `POST /auth/forgot-password` y muestra siempre "Si esa dirección está registrada, recibirás un enlace en breve", sin revelar si la cuenta existe. Tras el envío, el formulario queda desactivado. Si la petición no llega a la API (sin conexión), muestra el error y deja reintentar |
 | `/reset-password` | Abre el enlace del correo (`?token=`). Comprueba el enlace al abrirse (`POST /auth/reset-password/validate`): si no es válido, caducó o ya se usó, muestra el error y "Solicitar un nuevo enlace". Si sirve, pide la contraseña nueva y su confirmación (deben coincidir antes de llamar a la API), llama a `POST /auth/reset-password` y vuelve a `/login?reset=success`. No envía la URL con el token como `Referer` (`referrer: no-referrer`) |
 | `/account/profile` | Requiere sesión. Muestra el email y el perfil (de `GET /auth/me`) y permite editar nombre y apellido, teléfono y dirección con `PUT /profiles/me`. Solo envía los campos cambiados; un campo vacío se borra. Al guardar se actualiza el nombre de la cabecera. También muestra el local de la cuenta (PR 5), de solo lectura: solo un admin lo asigna. Enlaza a `/account/change-password` |
-| `/account/change-password` | Requiere sesión. Contraseña actual, nueva y confirmación (deben coincidir antes de llamar a la API). Llama a `POST /auth/change-password`: con éxito guarda el token nuevo que devuelve la API (las sesiones anteriores dejan de valer), vacía el formulario y muestra "Contraseña actualizada."; una contraseña actual incorrecta (400) se muestra junto a ese campo |
+| `/account/change-password` | Requiere sesión. Contraseña actual, nueva y confirmación (deben coincidir antes de llamar a la API). Llama a `POST /auth/change-password`: con éxito, el intermediario guarda en la cookie el token nuevo que devuelve la API (las sesiones anteriores dejan de valer), vacía el formulario y muestra "Contraseña actualizada."; una contraseña actual incorrecta (400) se muestra junto a ese campo |
 
 Cómo funciona:
 
-- **Token:** se guarda en `localStorage` (`lib/auth/token.ts`). El cliente común `lib/api-client.ts` lo envía como `Authorization: Bearer <token>` al intermediario, que lo reenvía a la API.
-- **Protección:** las vistas protegidas viven en el grupo de rutas `app/(protegido)/`, y toda página creada ahí queda protegida. Su layout usa `SessionProvider`, un guard en el cliente:
-  - sin token, redirige a `/login?next=<ruta>`;
-  - con token, comprueba la sesión con `GET /auth/me` y no muestra nada hasta tenerla.
-
-  No se usa `proxy.ts`, porque el servidor no puede leer `localStorage`. `useSession()` da acceso al usuario, a `refresh` y a `logout`.
-- **Fin de sesión:** ante un 401, o un 403 `inactive_user`, el cliente común borra el token y redirige al login con el motivo. "Cerrar sesión" (en la cabecera) borra el token y lleva a `/login`.
-- **Varias pestañas:** si el token desaparece en otra pestaña, esta redirige al login; si cambia, recarga el usuario.
+- **Sesión en una cookie `httpOnly` (PR 7a):** el token no llega al navegador. `app/api/auth/login` y `app/api/auth/change-password` lo reciben de la API y lo guardan en la cookie `brasaland_session` (`lib/bff/session.ts`): JavaScript no puede leerla, va con `SameSite=Lax`, con `Secure` fuera de `localhost`, y caduca con el token. El intermediario la convierte en `Authorization: Bearer <token>` en cada reenvío e ignora el `Authorization` que envíe el navegador. Al navegador solo le llegan los datos públicos del token (`user_id`, `issued_at`, `expires_at`), que `lib/auth/session.ts` guarda para la telemetría; si el navegador bloquea `localStorage`, la sesión funciona igual.
+- **Escrituras de otros sitios (CSRF):** además de `SameSite=Lax`, el intermediario rechaza con 403 `cross_site_request` todo `POST`, `PUT`, `PATCH` o `DELETE` cuyo `Origin` (o, sin él, `Sec-Fetch-Site`) no sea el del backoffice, sin llamar a la API.
+- **Protección:** sin la cookie, `proxy.ts` redirige las vistas protegidas a `/login?next=<ruta>` desde el servidor (no pasan por él las vistas públicas, `/api` ni los archivos estáticos). Las vistas protegidas viven en el grupo de rutas `app/(protegido)/`, y toda página creada ahí queda protegida. Su layout usa `SessionProvider`, que comprueba la sesión con `GET /auth/me` y no muestra nada hasta tenerla. `useSession()` da acceso al usuario, a `refresh` y a `logout`.
+- **Fin de sesión:** ante un 401, o un 403 `inactive_user`, el cliente común borra la cookie (`POST /api/auth/logout`) y los datos de la sesión, y redirige al login con el motivo. "Cerrar sesión" (en la cabecera) hace lo mismo y lleva a `/login`.
+- **Varias pestañas:** se avisan con `BroadcastChannel`. Si se cierra la sesión en otra pestaña, esta redirige al login; si se inicia con otra cuenta, recarga el usuario.
 
 ## Herramientas
 
@@ -120,9 +117,11 @@ track("page_viewed", { route: "/inventario/ordenes", navigation_type: "client" }
 
 - `app/`: layout raíz (sin cabecera) y dos grupos de rutas:
   - `(protegido)/`: portada y una carpeta por herramienta, con el guard de sesión;
-  - `(publico)/`: `login/` y `register/`, con una cabecera sin navegación.
+  - `(publico)/`: `login/`, `register/`, `forgot-password/` y `reset-password/`, con una cabecera sin navegación.
+- `proxy.ts`: el proxy de Next.js (antes `middleware`), que manda al login las vistas protegidas sin cookie de sesión.
+- `app/api/auth/`: las rutas propias de la sesión: `login/` y `change-password/` guardan el token en la cookie y `logout/` la borra.
 - `app/api/[...path]/route.ts`: intermediario (BFF) hacia la API de Brasaland. El reenvío está en `lib/bff/proxy.ts`, que comparte con `app/api/telemetry/report/route.ts`, `app/api/tasks/[taskId]/route.ts` y `app/api/reporting/`: el reporte técnico de telemetría (`POST`), el estado de las tareas y las dos lecturas del reporte semanal, que la API sirve fuera de `/api/v1`, se reenvían al origen de `API_BASE_URL` (`http://localhost:8000/telemetry/report`, `http://localhost:8000/tasks/...`, `http://localhost:8000/reporting/...`). Next.js elige esa ruta antes que el catch-all.
-  - Reenvía `GET`, `POST`, `PUT`, `PATCH` y `DELETE` de `/api/<ruta>` a `API_BASE_URL/<ruta>`, con las cabeceras `Content-Type`, `Accept`, `Authorization` y `X-Request-Id`, sin aplicar lógica. De la respuesta copia `Content-Type`, `Content-Disposition`, `X-Request-Id`, `X-Cache` y `X-Total-Count` (el total de los listados paginados, que `apiJsonWithTotal` de `lib/api-client.ts` lee).
+  - Reenvía `GET`, `POST`, `PUT`, `PATCH` y `DELETE` de `/api/<ruta>` a `API_BASE_URL/<ruta>`, con las cabeceras `Content-Type`, `Accept` y `X-Request-Id` y el `Authorization` que construye con la cookie de sesión, sin aplicar lógica de negocio. Las cookies no se reenvían a la API. De la respuesta copia `Content-Type`, `Content-Disposition`, `X-Request-Id`, `X-Cache` y `X-Total-Count` (el total de los listados paginados, que `apiJsonWithTotal` de `lib/api-client.ts` lee).
   - La URL de la API se queda en el servidor y no hace falta CORS.
   - Si falta la variable responde 500 (`api_not_configured`); si la API no responde, 502 (`api_unavailable`); si tarda más de 15 segundos, corta la petición y responde 504 (`api_timeout`). En los tres casos el usuario recibe un mensaje genérico, y el log del servidor registra una línea `[BFF]` con el método, la ruta (sin query) y la causa; nunca cabeceras ni cuerpo.
 - `components/`:
@@ -130,15 +129,15 @@ track("page_viewed", { route: "/inventario/ordenes", navigation_type: "client" }
   - `auth/` (`SessionProvider`, `ProtectedShell`, `AccountMenu` y los formularios de login, registro y recuperación de contraseña) y `account/` (perfil y cambio de contraseña);
   - `talento/`, `funciones/`, `incidencias/`, `gestor-incidencias/`, `proveedores/`, `inventario/`, `reporte-semanal/` (el dashboard del reporte semanal) y `telemetria/` (la vista del reporte técnico; `telemetry/` es la captura de eventos).
 - `hooks/`: hooks personalizados, entre ellos `useSession`, `useOrders` y `useIncidents` (listas paginadas por la API), `usePriceAlerts` (la página de alertas de precio) y `useDebouncedValue` (el buscador del historial).
-- `lib/`: `tools.ts`, `format.ts`, `api-client.ts`, `auth/`, `telemetry/` (servicio de telemetría; ver [Telemetría](#telemetría)), `bff/proxy.ts` (reenvío del intermediario), `telemetry-report.ts` (cliente y formato del reporte técnico), `weekly-report.ts` (cliente, nombres de los KPIs, formato y avisos del reporte semanal) y una carpeta por herramienta. El inventario usa archivos `lib/inventory*.ts`: `inventory.ts` es su módulo de integración, el único que llama a `/api/inventory/...`. `inventory-price-alerts.ts` reúne los textos, los filtros y la agrupación por ingrediente de las alertas de precio, e `inventory-location.ts`, con qué local trabaja cada cuenta, quién cambia los mínimos y sus textos (PR 5).
+- `lib/`: `tools.ts`, `format.ts`, `api-client.ts`, `auth/`, `telemetry/` (servicio de telemetría; ver [Telemetría](#telemetría)), `bff/proxy.ts` (reenvío del intermediario), `bff/session.ts` (cookie de sesión y comprobación de origen), `telemetry-report.ts` (cliente y formato del reporte técnico), `weekly-report.ts` (cliente, nombres de los KPIs, formato y avisos del reporte semanal) y una carpeta por herramienta. El inventario usa archivos `lib/inventory*.ts`: `inventory.ts` es su módulo de integración, el único que llama a `/api/inventory/...`. `inventory-price-alerts.ts` reúne los textos, los filtros y la agrupación por ingrediente de las alertas de precio, e `inventory-location.ts`, con qué local trabaja cada cuenta, quién cambia los mínimos y sus textos (PR 5).
 - `scripts/generate-telemetry-catalog.mjs`: genera `lib/telemetry/catalog.ts` desde `docs/telemetry/event-schemas.json`.
 - `types/`: tipos de la API (`api.ts` para los errores y `auth.ts` para usuarios y perfiles).
 
 ## Limitaciones conocidas
 
-- **El token vive en `localStorage`:** lo exige el ticket AUTH-02, pero un script inyectado en la página podría leerlo. La propuesta de arquitectura (5.2) preveía una cookie inaccesible desde JavaScript.
 - **Registro abierto:** `/register` y `POST /users` son públicos, así que cualquiera puede crearse una cuenta `user` y entrar. Aún no hay permisos por herramienta.
-- **La comprobación de sesión es del navegador:** el servidor entrega las vistas protegidas sin su contenido, y este solo aparece tras validar el token con la API. La protección real de los datos está en la API.
+- **`proxy.ts` solo mira si hay cookie:** con una cookie caducada o revocada, la vista se entrega sin su contenido, `GET /auth/me` responde 401 y el navegador va al login. La protección real de los datos está en la API.
+- **Cerrar sesión depende del intermediario:** si `POST /api/auth/logout` no llega, la cookie sigue hasta que caduca el token.
 - **Rutas nuevas en Docker:** `next dev`, como corre en el contenedor `uis`, no detecta las carpetas nuevas de `app/` (la página o la ruta del intermediario responden 404). Tras añadir una, `docker compose restart uis`. Los cambios en archivos existentes sí se detectan.
 - **`/funciones` es temporal:** prueba las reglas de `@repo/brasa-core`, un paquete transitorio. Cuando esas reglas pasen al backend, debe retirarse o llamar a la API. No añadas cálculos de negocio a los frontends.
 - **`/incidencias` descarga el último análisis de la API:** se guarda en memoria, así que si la API se reinicia hay que volver a subir el archivo, y si dos personas analizan a la vez, se descarga el más reciente.

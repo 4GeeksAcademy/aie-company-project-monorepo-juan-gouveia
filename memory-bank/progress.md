@@ -251,8 +251,9 @@ El procesador de reportes de incidentes (`scripts/incident-report/`) está compl
 | #33 Paginación de `GET /incidents` y `GET /inventory/orders` | `feature/pagination` → `main` | ✅ Fusionado (2026-12-02) |
 | #34 Alertas de precio a la vista | `feature/price-alerts` → `main` | ✅ Fusionado (2026-12-02) |
 | #35 Stock y mínimos por local | `feature/stock-by-location` → `main` | ✅ Fusionado (2026-12-02) |
+| #36 Proveedores e incidencias en Supabase, y compras consolidadas | `feature/tinydb-to-supabase` → `main` | ✅ Fusionado (2026-12-03) |
 
-- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge de la cadena es `9ba8a31`; después se abrieron y fusionaron desde `main` el #30 (merge `a187aca`, 2026-11-30) el #31 (merge `6f2289f`, 2026-12-01), el #32 (merge `6703401`, 2026-12-01) y el #33 (merge `edb3109`, 2026-12-02), el #34 (merge `21e10d2`, 2026-12-02) y el #35 (merge `cf443d2`, 2026-12-02).
+- **Orden de merge:** del #6 al #16 se fusionaron hasta el 2026-11-18 y del #17 al #29 el 2026-11-30, en orden, con "Create a merge commit" (sin squash ni rebase) y "Delete branch" tras cada uno, para que GitHub cambiara a `main` el destino del siguiente. El último merge de la cadena es `9ba8a31`; después se abrieron y fusionaron desde `main` el #30 (merge `a187aca`, 2026-11-30) el #31 (merge `6f2289f`, 2026-12-01), el #32 (merge `6703401`, 2026-12-01) y el #33 (merge `edb3109`, 2026-12-02), el #34 (merge `21e10d2`, 2026-12-02) el #35 (merge `cf443d2`, 2026-12-02) y el #36 (merge `b53b428`, 2026-12-03).
 - **Ramas (2026-11-30):** todas las ramas fusionadas están borradas en local y en GitHub; solo queda `main`, más la rama de la tarea en curso.
 
 ### 1. Contexto y Configuración Inicial
@@ -396,7 +397,12 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
 
 ### Inmediatos (Sprint Actual)
 
-0. **TinyDB a Supabase (rama `feature/tinydb-to-supabase`)** — Completa (2026-12-03) y probada en el navegador; falta abrir el PR. Desde `main` (`cf443d2`). PR 6 del plan de PR: `suppliers` e `incidents` pasan de TinyDB a Supabase con SQLModel, y las entradas del inventario se unen al directorio de proveedores. Usuarios y perfiles siguen en TinyDB (directiva de AUTH-01 y del Hito 5). Plan en `docs/_private/plan-tinydb-a-supabase.md`; decisiones del desarrollador:
+0. **Sesión en cookie `httpOnly` (rama `feature/auth-cookie-session`)** — Completa (2026-12-03) y probada en el navegador; falta abrir el PR. Desde `main` (`b53b428`). PR 7a del plan de PR (riesgos de AUTH-02): el token deja `localStorage` y pasa a una cookie `httpOnly` que gestiona el intermediario del backoffice, de modo que no llega al navegador. El PR 7b (registro con aprobación, `/cuentas` y permisos por rol) saldrá de esta rama. Plan en `docs/_private/plan-riesgos-auth.md`; decisiones del desarrollador:
+   - **D1 (dónde vive el token):** cookie `httpOnly`, apartándose del ticket AUTH-02 por seguridad; justificado en `docs/BRIEFING_DIVERGENCES.md`, sección "Sesión en una cookie `httpOnly` (PR 7a)".
+   - **D2 (entrega):** dos PR, 7a (sesión) y 7b (registro, cuentas y permisos), este desde la rama del 7a.
+   - **D3 (diseño):** `brasaland_session` (`SameSite=Lax`, `Secure` fuera de `localhost`, caduca con el token) la guardan `/api/auth/login` y `/api/auth/change-password` y la borra `/api/auth/logout`; el intermediario añade el token e ignora el del navegador; escrituras de otro origen → 403 `cross_site_request`; `proxy.ts` manda al login sin cookie; `BroadcastChannel` entre pestañas; la telemetría usa los datos públicos (`sub`, `iat`) que devuelve el intermediario.
+   - **Hecho, un commit por fase del desarrollador:** F0 plan (`58c2f42`); F1 cookie en el intermediario (`3be773b`); F2 el cliente deja `localStorage`, con `proxy.ts` y la telemetría (`6c26393`; incluye la antigua F3, porque la telemetría dejaba de compilar sin el token); F3 documentación (divergencias, propuesta 5.2 y 7, README en los dos idiomas, `TESTING.md`, `techContext.md`). Pruebas: backoffice 538 (Jest), `tsc`, ESLint y `npm run build`. Encontrado al probar en vivo: el punto sin escapar del `matcher` de `proxy.ts` solo protegía la portada (corregido, con prueba).
+0. **TinyDB a Supabase (rama `feature/tinydb-to-supabase`)** — Completa (2026-12-03) y probada en el navegador; PR #36 fusionado en `main` el mismo día (`b53b428`). Desde `main` (`cf443d2`). PR 6 del plan de PR: `suppliers` e `incidents` pasan de TinyDB a Supabase con SQLModel, y las entradas del inventario se unen al directorio de proveedores. Usuarios y perfiles siguen en TinyDB (directiva de AUTH-01 y del Hito 5). Plan en `docs/_private/plan-tinydb-a-supabase.md`; decisiones del desarrollador:
    - **D1 (entrega):** una rama y un PR, un commit por fase.
    - **D2 (tablas):** solo las crea la migración 009, con RLS; los modelos tienen un registro propio fuera del `create_all`. Sin la tabla, 503 con aviso en el log. La aplica el desarrollador.
    - **D3 (copia):** `uv run copy-tinydb` copia proveedores, incidencias e `incident_seed_log` con sus IDs y fechas (la telemetría apunta a esos IDs), ajusta las secuencias y es idempotente. Después, el JSON va a `storage/backups/`. `auth-db.json` no se toca.
@@ -620,9 +626,9 @@ Aplicación Next.js 16 con App Router, en el puerto 3000. Sustituye a las págin
 - **Sin gestor de monorepo**: no hay `package.json` raíz ni scripts compartidos; cada proyecto se gestiona independientemente.
 - **Website no publicable aún**: el envío del formulario es simulado, faltan los términos del programa y las sedes usan datos de ejemplo. El detalle está en `uis/website/README.es.md`.
 - **Sesión del backoffice con límites conocidos** (AUTH-02):
-  - el token vive en `localStorage`, como exige el ticket, así que un script inyectado podría leerlo (la propuesta 5.2 preveía una cookie `httpOnly`);
-  - el registro es abierto, así que cualquiera puede crearse una cuenta `user`, y no hay permisos por herramienta;
-  - la comprobación de sesión es del navegador; la protección de los datos está en la API.
+  - ~~el token vive en `localStorage`~~: resuelto en el PR 7a, con una cookie `httpOnly` del intermediario;
+  - el registro es abierto, así que cualquiera puede crearse una cuenta `user`, y no hay permisos por herramienta (previsto en el PR 7b);
+  - `proxy.ts` solo comprueba que la cookie exista; si el token sigue valiendo lo decide la API, que es la que protege los datos.
 - **Next.js vulnerable en las dos aplicaciones** (`npm audit`, 2026-11-10): `next` 16.3.5 tenía avisos críticos de ejecución remota de código (optimización de imágenes con SVG, `use cache`, `next/og`) y otros altos (SSRF, DoS, envenenamiento de caché). **Resuelto en la rama `feature/next-security-update` (2026-11-30)** con `next` y `eslint-config-next` 16.4.6 y `npm audit fix` sin `--force`; queda pendiente de fusionar. Siguen 18 avisos moderados de Jest en el backoffice, solo de desarrollo: su arreglo exige bajar a Jest 29, un cambio de versión mayor.
 - **Dependencia temporal del backoffice**: mientras exista `packages/brasa-core`, se construye desde la raíz del repositorio, y los cambios en el paquete también deben comprobar `uis/backoffice`.
 

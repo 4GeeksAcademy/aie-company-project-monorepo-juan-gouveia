@@ -20,13 +20,8 @@ const PAGE_VIEW = { route: "/inventario/ordenes", navigation_type: "client" };
 const fetchMock = jest.fn();
 const sendBeacon = jest.fn();
 
-function jwt(sub: string): string {
-  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-  return `${encode({ alg: "HS256" })}.${encode({ sub, iat: 1_763_547_000, exp: 1_763_548_800 })}.firma`;
-}
-
 function login(sub: string) {
-  window.localStorage.setItem("brasaland.access_token", jwt(sub));
+  window.localStorage.setItem("brasaland.session", JSON.stringify({ sub, iat: 1_763_547_000 }));
 }
 
 type Track = (eventType: string, properties: Record<string, unknown>) => void;

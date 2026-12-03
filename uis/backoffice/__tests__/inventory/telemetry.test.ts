@@ -18,7 +18,7 @@ jest.mock("@/lib/telemetry", () => ({
     tracked.push({ eventType, properties, requestId: read() });
   },
 }));
-jest.mock("@/lib/auth/token", () => ({ getToken: () => "jwt", clearToken: jest.fn(), readTokenClaims: () => null }));
+jest.mock("@/lib/auth/session", () => ({ getSessionClaims: () => null, forgetSession: jest.fn(), endServerSession: jest.fn() }));
 // Un gerente de Medellín Envigado (local 3).
 jest.mock("@/lib/telemetry/session", () => ({ currentUserRole: () => "manager", currentUserLocation: () => 3 }));
 

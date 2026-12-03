@@ -21,17 +21,18 @@ import {
 } from "@/lib/weekly-report";
 import type { LocationWeekPerformance, PipelineRun, WeeklyLocationPerformance } from "@/types/weekly-report";
 
-const clearToken = jest.fn();
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: () => clearToken(),
+const forgetSession = jest.fn();
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: () => forgetSession(),
 }));
 
 const fetchMock = jest.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();
-  clearToken.mockReset();
+  forgetSession.mockReset();
   global.fetch = fetchMock as unknown as typeof fetch;
 });
 
@@ -98,14 +99,14 @@ function run(overrides: Partial<PipelineRun>): PipelineRun {
 // --- Peticiones -------------------------------------------------------------------------------------------
 
 describe("getWeeklyReport", () => {
-  it("pide la semana al intermediario con el token", async () => {
+  it("pide la semana al intermediario sin el token (va en la cookie)", async () => {
     fetchMock.mockResolvedValue(jsonResponse(REPORT));
 
     await expect(getWeeklyReport("2026-11-23")).resolves.toEqual({ status: "computed", report: REPORT });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/reporting/weekly-location-performance?week_start=2026-11-23");
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(new Headers(init.headers).get("Authorization")).toBeNull();
   });
 
   it("sin semana pide la última calculada", async () => {
@@ -128,7 +129,7 @@ describe("getWeeklyReport", () => {
     fetchMock.mockResolvedValue(jsonResponse({ error: { code: "forbidden", message: "No tienes permiso." } }, 403));
 
     await expect(getWeeklyReport(null)).rejects.toMatchObject({ message: READERS_ONLY_MESSAGE, status: 403 });
-    expect(clearToken).not.toHaveBeenCalled();
+    expect(forgetSession).not.toHaveBeenCalled();
   });
 
   it("los demás errores llegan con el mensaje de la API", async () => {

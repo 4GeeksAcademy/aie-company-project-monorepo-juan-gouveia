@@ -42,7 +42,7 @@ export default function AccountMenu() {
         </Link>
       </Tooltip>
       <Tooltip label="Cerrar sesión">
-        <button type="button" onClick={logout} className={ITEM} aria-label="Cerrar sesión">
+        <button type="button" onClick={() => void logout()} className={ITEM} aria-label="Cerrar sesión">
           <LogoutIcon />
         </button>
       </Tooltip>

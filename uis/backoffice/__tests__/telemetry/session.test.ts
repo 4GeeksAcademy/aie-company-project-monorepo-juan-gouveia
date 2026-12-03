@@ -2,17 +2,12 @@
  * @jest-environment jsdom
  */
 // Sesión de telemetría (lib/telemetry/session.ts): el rol y el local de la cuenta (PR 5, brecha B10)
-// no están en el token; SessionProvider los guarda al validar la sesión con /auth/me y se olvidan con
+// no están en la sesión; SessionProvider los guarda al validar la sesión con /auth/me y se olvidan con
 // la sesión.
 import { currentUserLocation, currentUserRole, rememberUserRole } from "@/lib/telemetry/session";
 
-function jwt(claims: object): string {
-  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-  return `${encode({ alg: "HS256" })}.${encode(claims)}.firma`;
-}
-
 function signIn(sub: string): void {
-  window.localStorage.setItem("brasaland.access_token", jwt({ sub, iat: Math.floor(Date.now() / 1000) }));
+  window.localStorage.setItem("brasaland.session", JSON.stringify({ sub, iat: Math.floor(Date.now() / 1000) }));
 }
 
 beforeEach(() => {

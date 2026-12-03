@@ -11,7 +11,6 @@ import FormAlert from "@/components/auth/FormAlert";
 import { login, register } from "@/lib/auth/api";
 import { formErrorsFromApi } from "@/lib/auth/api-errors";
 import { safeNext } from "@/lib/auth/navigation";
-import { setToken } from "@/lib/auth/token";
 import {
   MAX_ADDRESS_LENGTH,
   MAX_NAME_LENGTH,
@@ -89,8 +88,7 @@ export default function RegisterForm() {
 
       // La cuenta ya existe: si el login falla, se avisa de que hay que iniciar sesión a mano.
       try {
-        const { access_token } = await login(email, values.password);
-        setToken(access_token);
+        await login(email, values.password);
         navigating = true;
       formTelemetry.submitted();
         router.replace(safeNext(next));

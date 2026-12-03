@@ -13,16 +13,25 @@ export interface Profile {
 // Campos editables del perfil; en PUT /profiles/me solo cambian los enviados y null vacía el campo.
 export type ProfileFields = Profile;
 
-// Respuesta de POST /auth/login.
-export interface Token {
-  access_token: string;
-  token_type: "bearer";
+// Datos públicos de la sesión que el intermediario devuelve al iniciarla (PR 7a). El token se queda
+// en la cookie httpOnly; esto solo sirve a la telemetría. Fechas en segundos desde 1970.
+export interface SessionInfo {
+  user_id: string;
+  issued_at: number | null;
+  expires_at: number | null;
 }
 
-// Respuesta de POST /auth/change-password (AUTH-03): los tokens anteriores dejan de valer y este
-// los sustituye.
-export interface PasswordChanged extends Token {
+// Respuesta de POST /api/auth/login: la de la API sin `access_token`, que va en la cookie.
+export interface SessionStarted {
+  token_type: "bearer";
+  session: SessionInfo;
+}
+
+// Respuesta de POST /api/auth/change-password (AUTH-03): los tokens anteriores dejan de valer y el
+// nuevo ya está en la cookie.
+export interface PasswordChanged {
   message: string;
+  session: SessionInfo;
 }
 
 // Respuesta de GET /auth/me.

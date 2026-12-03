@@ -12,7 +12,7 @@
 | **Unitarias de proveedores e incidencias** (API-042) | `tests/suppliers/` y `tests/incidents/` | La lógica de los 6 endpoints del directorio de proveedores y los 5 del gestor de incidencias, sin HTTP. **11 módulos y 101 casos**. Ver "API-042: proveedores y gestor de incidencias". |
 | **Integración HTTP** | `tests/integration/` | El contrato HTTP con el backoffice: rutas protegidas, códigos de estado, formato `{"error": {...}}` y cabeceras. Son las pruebas de router que ya existían: 99 de autenticación (214 casos con la parametrización), más las de proveedores, el gestor y el analizador de incidencias (60 pruebas y 90 casos, movidas en API-042). En total, 304 casos en su momento; el inventario (Hito 5) y la auditoría de serialización, que añade la guarda `test_response_models.py`, llevan la carpeta a 334, y la caché del inventario (`test_inventory_cache.py`), a 347. Llevan el marker `integration`, que `tests/integration/conftest.py` aplica a toda la carpeta. |
 | **Resto de la API** | `tests/core/` y `tests/domains/` | Configuración, seguridad, correo, errores, `create-admin`, y los modelos, repositorios y seeds de cada dominio. |
-| **Jest del backoffice** (AUTH-088) | `uis/backoffice/__tests__/auth/` | La lógica TypeScript de autenticación del backoffice: validación de formularios, destino tras el login, token en `localStorage` y reparto de los errores de la API. 55 pruebas. Ver "Pruebas del backoffice (Jest)". |
+| **Jest del backoffice** (AUTH-088) | `uis/backoffice/__tests__/auth/` | La lógica TypeScript de autenticación del backoffice: validación de formularios, destino tras el login, token en `localStorage` (desde el PR 7a, la sesión en cookie) y reparto de los errores de la API. 55 pruebas en la entrega. Ver "Pruebas del backoffice (Jest)". |
 | **Jest de utilidades** (FE-019) | `uis/backoffice/__tests__/utils/` | Formateadores de fechas y métricas, el mensaje de error para el usuario y la lectura de respuestas JSON. 35 pruebas. Ver "FE-019: utilidades del frontend". |
 
 ## Cómo ejecutarlas
@@ -389,6 +389,8 @@ Con el borrador de casos hecho, se hizo una pasada específica con el agente de 
 ## Pruebas del backoffice (Jest)
 
 Cubren la lógica TypeScript de autenticación de `uis/backoffice`. El frontend no genera tokens ni calcula hashes (eso vive en la API), así que lo probado son sus utilidades de autenticación. Cada función tiene al menos un caso feliz y uno de fallo.
+
+> **Cambio posterior (PR 7a, 2026-12-03):** el token pasó de `localStorage` a una cookie `httpOnly` del intermediario. `lib/auth/token.ts` y `token.test.ts` desaparecieron; los sustituyen `session.test.ts` (los datos públicos de la sesión y el aviso entre pestañas con `BroadcastChannel`) y `jwt.test.ts` (los casos de `readTokenClaims`), y `__tests__/bff/` prueba la cookie, la comprobación de origen y `proxy.ts`. La tabla y los recuentos siguen siendo los de la entrega de AUTH-088.
 
 - **Configuración:** `jest.config.js` (en `.js` para no necesitar `ts-node`), con ts-jest y el alias `@/`. El entorno es `node`; `token.test.ts` y `navigation.test.ts` piden `jsdom` en su cabecera porque usan `localStorage` y `window`.
 

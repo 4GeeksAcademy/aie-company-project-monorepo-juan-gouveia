@@ -11,7 +11,6 @@ import FormAlert from "@/components/auth/FormAlert";
 import { login } from "@/lib/auth/api";
 import { formErrorsFromApi } from "@/lib/auth/api-errors";
 import { safeNext, type LoginReason } from "@/lib/auth/navigation";
-import { setToken } from "@/lib/auth/token";
 import { mergeFieldErrors, validateLogin, type FieldErrors, type LoginValues } from "@/lib/auth/validation";
 
 const REASON_MESSAGES: Record<LoginReason, string> = {
@@ -66,8 +65,7 @@ export default function LoginForm() {
     // reactivarlo permitiría un segundo envío. En cualquier otro caso, finally lo libera.
     let navigating = false;
     try {
-      const { access_token } = await login(values.email.trim(), values.password);
-      setToken(access_token);
+      await login(values.email.trim(), values.password);
       navigating = true;
       formTelemetry.submitted();
       router.replace(safeNext(next));

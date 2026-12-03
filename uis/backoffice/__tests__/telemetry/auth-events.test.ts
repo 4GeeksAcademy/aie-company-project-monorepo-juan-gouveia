@@ -3,7 +3,8 @@
  */
 // Eventos de autenticación (actividad adicional): se capturan en lib/auth/api.ts, SessionProvider y
 // apiFetch, nunca en cada página, y nunca llevan el email ni la contraseña escritos. track() y fetch
-// están simulados; el token es un JWT de prueba en localStorage.
+// están simulados; la sesión son sus datos públicos (`sub` e `iat`) en localStorage, como los guarda
+// lib/auth/session.ts (el token va en la cookie httpOnly, PR 7a).
 import { REQUEST_ID_HEADER } from "@/lib/api-client";
 import { changePassword, getCurrentUser, login, register, resetPassword, validateResetToken } from "@/lib/auth/api";
 import { loginFailureReason, onSessionValidated, trackLogout } from "@/lib/telemetry/auth-events";
@@ -74,7 +75,7 @@ describe("login", () => {
   });
 
   it("login_succeeded se emite al validar la sesión, una vez, con el rol y el requestId del login", async () => {
-    fetchMock.mockResolvedValue(json({ access_token: "jwt", token_type: "bearer" }));
+    fetchMock.mockResolvedValue(json({ token_type: "bearer", session: { user_id: "u1", issued_at: NOW_S, expires_at: NOW_S + 1800 } }));
     await login("ana@brasaland.com", "secreto");
     expect(tracked).toEqual([]);
 
@@ -87,11 +88,11 @@ describe("login", () => {
 
 describe("sesión", () => {
   it("un 401 token_expired emite session_expired con la antigüedad del token, una vez por token", async () => {
-    window.localStorage.setItem("brasaland.access_token", jwt({ sub: "u1", iat: NOW_S - 61 * 60 }));
+    window.localStorage.setItem("brasaland.session", JSON.stringify({ sub: "u1", iat: NOW_S - 61 * 60 }));
     fetchMock.mockResolvedValue(json({ error: { code: "token_expired", message: "La sesión caducó." } }, 401));
 
     await getCurrentUser().catch(() => {});
-    window.localStorage.setItem("brasaland.access_token", jwt({ sub: "u1", iat: NOW_S - 61 * 60 }));
+    window.localStorage.setItem("brasaland.session", JSON.stringify({ sub: "u1", iat: NOW_S - 61 * 60 }));
     await getCurrentUser().catch(() => {});
 
     expect(tracked).toEqual([
@@ -100,7 +101,7 @@ describe("sesión", () => {
   });
 
   it.each(["invalid_token", "session_revoked"])("un 401 %s emite auth_token_rejected", async (code) => {
-    window.localStorage.setItem("brasaland.access_token", jwt({ sub: "u1", iat: NOW_S }));
+    window.localStorage.setItem("brasaland.session", JSON.stringify({ sub: "u1", iat: NOW_S }));
     fetchMock.mockResolvedValue(json({ error: { code, message: "x" } }, 401));
 
     await getCurrentUser().catch(() => {});
@@ -111,7 +112,7 @@ describe("sesión", () => {
   });
 
   it("logout_completed lleva la ruta y la duración de la sesión", () => {
-    window.localStorage.setItem("brasaland.access_token", jwt({ sub: "u1", iat: NOW_S }));
+    window.localStorage.setItem("brasaland.session", JSON.stringify({ sub: "u1", iat: NOW_S }));
     window.sessionStorage.setItem("brasaland.telemetry_session", JSON.stringify({ id: "s", sub: "u1", startedAt: NOW_S * 1000 - 5_420_000 }));
     window.history.replaceState(null, "", "/inventario/ordenes");
 
@@ -154,7 +155,7 @@ describe("registro y contraseñas", () => {
   });
 
   it("cambiar la contraseña emite password_changed", async () => {
-    fetchMock.mockResolvedValue(json({ access_token: "nuevo", token_type: "bearer" }));
+    fetchMock.mockResolvedValue(json({ message: "Contraseña actualizada.", session: { user_id: "u1", issued_at: NOW_S, expires_at: NOW_S + 1800 } }));
 
     await changePassword("Actual2026!", "Nueva2026!");
 

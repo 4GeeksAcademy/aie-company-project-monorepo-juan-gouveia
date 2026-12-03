@@ -30,7 +30,7 @@ import type { Location } from "@/types/locations";
 
 // Capa de integración con la API de inventario (decisión F1): el único sitio del backoffice que
 // llama a /inventory. Ningún componente usa fetch: todo pasa por apiJson (lib/api-client.ts), que
-// - añade `Authorization: Bearer <token>` con el token de la sesión (localStorage);
+// - la sesión va en la cookie httpOnly: el intermediario añade `Authorization: Bearer <token>` (PR 7a);
 // - convierte cualquier 4xx/5xx en un ApiError con el mensaje de la API en español (o uno legible
 //   si la API no lo da), y cierra la sesión ante un 401.
 // Las rutas son las del intermediario (/api/inventory/…), que las reenvía a /api/v1/inventory/….

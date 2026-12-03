@@ -32,10 +32,13 @@ module.exports = {
     "lib/inventory-validation.ts",
     "lib/auth/validation.ts",
     "lib/auth/navigation.ts",
-    "lib/auth/token.ts",
+    "lib/auth/session.ts",
+    "lib/auth/jwt.ts",
     "lib/auth/api-errors.ts",
     "lib/api-client.ts",
     "lib/format.ts",
+    // Sesión en cookie del intermediario (PR 7a).
+    "lib/bff/**/*.ts",
     "lib/error-message.ts",
     // Servicio de telemetría (captura de eventos). El catálogo es generado: lo comprueba catalog.test.ts.
     "lib/telemetry/**/*.ts",

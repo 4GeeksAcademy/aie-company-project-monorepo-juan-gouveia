@@ -1,5 +1,5 @@
 // Capa de integración del inventario (lib/inventory.ts, decisión F1): cada llamada va al
-// intermediario con su método, su cuerpo y `Authorization: Bearer <token>`, y los errores de la
+// intermediario con su método y su cuerpo, sin `Authorization` (el token va en la cookie, PR 7a), y los errores de la
 // API llegan como ApiError con el mensaje en español. `fetch` está simulado: no hay red.
 import { ApiError } from "@/lib/api-client";
 import {
@@ -14,9 +14,10 @@ import {
   setMinimum,
 } from "@/lib/inventory";
 
-jest.mock("@/lib/auth/token", () => ({
-  getToken: () => "jwt-de-la-sesion",
-  clearToken: jest.fn(),
+jest.mock("@/lib/auth/session", () => ({
+  getSessionClaims: () => null,
+  endServerSession: jest.fn(),
+  forgetSession: jest.fn(),
 }));
 
 const fetchMock = jest.fn();
@@ -51,13 +52,13 @@ const INGREDIENT = {
 };
 
 describe("lecturas", () => {
-  it("listIngredients pide GET /api/inventory/products con el token", async () => {
+  it("listIngredients pide GET /api/inventory/products sin el token (va en la cookie)", async () => {
     fetchMock.mockResolvedValue(jsonResponse([INGREDIENT]));
 
     await expect(listIngredients()).resolves.toEqual([INGREDIENT]);
     const request = lastRequest();
     expect([request.method, request.url]).toEqual(["GET", "/api/inventory/products"]);
-    expect(request.headers.get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(request.headers.get("Authorization")).toBeNull();
   });
 
   it("listIngredients con país añade el filtro ?country=", async () => {
@@ -94,7 +95,7 @@ describe("lecturas", () => {
 
     await expect(listOrders()).resolves.toEqual({ orders: { inbound: [], outbound: [] }, total: 0 });
     expect(lastRequest().url).toBe("/api/inventory/orders");
-    expect(lastRequest().headers.get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(lastRequest().headers.get("Authorization")).toBeNull();
   });
 
   it("listOrders envía los filtros y la página, sin texto en blanco ni offset 0", async () => {
@@ -135,7 +136,7 @@ describe("escrituras", () => {
     const request = lastRequest();
     expect([request.method, request.url]).toEqual(["POST", "/api/inventory/orders/inbound"]);
     expect(request.headers.get("Content-Type")).toBe("application/json");
-    expect(request.headers.get("Authorization")).toBe("Bearer jwt-de-la-sesion");
+    expect(request.headers.get("Authorization")).toBeNull();
     expect(request.body).toEqual(input);
   });
 
