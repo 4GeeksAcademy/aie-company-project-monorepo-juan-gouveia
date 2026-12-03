@@ -3,6 +3,9 @@
 
 Los endpoints son síncronos, como las sesiones de SQLModel; FastAPI los ejecuta en su pool de hilos.
 Si la base no responde (o falta la migración 009), responden 503 `suppliers_unavailable`.
+
+- Consultar el directorio y el historial de tarifas: cualquier cuenta con sesión. Dar de alta, cambiar la
+  tarifa o el estado y borrar: solo admin o gerente (matriz de permisos D6 del PR 7b), con 403 `forbidden`.
 """
 
 from collections.abc import Iterator
@@ -12,6 +15,7 @@ from typing import TypeVar
 from fastapi import APIRouter, Depends, Query, status
 
 from app.core.errors import ApiError
+from app.domains.auth.dependencies import require_manager_or_admin
 from app.domains.suppliers.dependencies import get_recorder_id, get_repository
 from app.domains.suppliers.exceptions import DuplicateSupplierError, SuppliersUnavailable, unavailable_response
 from app.domains.suppliers.models import (
@@ -26,12 +30,14 @@ from app.domains.suppliers.models import (
 from app.domains.suppliers.repository import SupplierRepository
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
+from app.domains.users.models import User
 
 T = TypeVar("T")
 
 router = APIRouter(prefix="/suppliers", tags=["suppliers"])
 
 UNAVAILABLE = {503: {"description": "La base de datos no respondió (`suppliers_unavailable`)"}}
+FORBIDDEN = {403: {"description": "Solo administradores y gerentes (`forbidden`)"}}
 ERROR_RESPONSES = {
     404: {"description": "No existe ningún proveedor con ese ID (`supplier_not_found`)"},
     422: {"description": "Entrada inválida (`invalid_request`, con `details` por campo)"},
@@ -64,6 +70,7 @@ def found(result: T | None, supplier_id: int) -> T:
     response_model=Supplier,
     status_code=status.HTTP_201_CREATED,
     responses={
+        **FORBIDDEN,
         409: {"description": "Ya existe un proveedor con ese nombre (`duplicate_supplier`)"},
         422: ERROR_RESPONSES[422],
         **UNAVAILABLE,
@@ -71,6 +78,7 @@ def found(result: T | None, supplier_id: int) -> T:
 )
 def create_supplier(
     data: SupplierCreate,
+    _editor: User = Depends(require_manager_or_admin),
     repository: SupplierRepository = Depends(get_repository),
     recorded_by: str | None = Depends(get_recorder_id),
 ) -> Supplier:
@@ -104,10 +112,11 @@ def get_supplier(supplier_id: int, repository: SupplierRepository = Depends(get_
         return found(repository.get(supplier_id), supplier_id)
 
 
-@router.patch("/{supplier_id}/rate", response_model=Supplier, responses=ERROR_RESPONSES)
+@router.patch("/{supplier_id}/rate", response_model=Supplier, responses={**FORBIDDEN, **ERROR_RESPONSES})
 def update_rate(
     supplier_id: int,
     data: RateUpdate,
+    _editor: User = Depends(require_manager_or_admin),
     repository: SupplierRepository = Depends(get_repository),
     recorded_by: str | None = Depends(get_recorder_id),
 ) -> Supplier:
@@ -140,17 +149,24 @@ def rate_history(
     return history
 
 
-@router.patch("/{supplier_id}/status", response_model=Supplier, responses=ERROR_RESPONSES)
+@router.patch("/{supplier_id}/status", response_model=Supplier, responses={**FORBIDDEN, **ERROR_RESPONSES})
 def update_status(
-    supplier_id: int, data: StatusUpdate, repository: SupplierRepository = Depends(get_repository)
+    supplier_id: int,
+    data: StatusUpdate,
+    _editor: User = Depends(require_manager_or_admin),
+    repository: SupplierRepository = Depends(get_repository),
 ) -> Supplier:
     """Activa o suspende un proveedor. No modifica `updated_at` (fecha de la última tarifa)."""
     with database_errors():
         return found(repository.update_status(supplier_id, data.status), supplier_id)
 
 
-@router.delete("/{supplier_id}", response_model=Supplier, responses=ERROR_RESPONSES)
-def delete_supplier(supplier_id: int, repository: SupplierRepository = Depends(get_repository)) -> Supplier:
+@router.delete("/{supplier_id}", response_model=Supplier, responses={**FORBIDDEN, **ERROR_RESPONSES})
+def delete_supplier(
+    supplier_id: int,
+    _editor: User = Depends(require_manager_or_admin),
+    repository: SupplierRepository = Depends(get_repository),
+) -> Supplier:
     """Elimina un proveedor y lo devuelve. Solo para corregir datos erróneos: lo habitual es suspender."""
     with database_errors():
         return found(repository.delete(supplier_id), supplier_id)

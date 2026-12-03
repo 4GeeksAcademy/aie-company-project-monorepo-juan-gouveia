@@ -5,7 +5,8 @@ dependencia (en el endpoint o al registrar un router) para que la ruta exija un 
 
 - Sin token, token mal formado, firma incorrecta, caducado, de un usuario que ya no existe o
   emitido antes del último cambio de contraseña → 401, con la cabecera `WWW-Authenticate: Bearer`.
-- Token válido de un usuario desactivado, o acceso a un recurso ajeno → 403.
+- Token válido de una cuenta pendiente de aprobación (PR 7b) o desactivada, o acceso a un recurso
+  ajeno → 403.
 """
 
 from fastapi import Depends
@@ -34,6 +35,23 @@ def forbidden(message: str) -> ApiError:
     return ApiError(403, "forbidden", message)
 
 
+PENDING_APPROVAL_MESSAGE = "Tu cuenta está pendiente de aprobación."
+INACTIVE_USER_MESSAGE = "Esta cuenta está desactivada. Contacta con un administrador."
+
+
+def account_blocked(user: User) -> ApiError | None:
+    """El 403 de una cuenta que no puede usar la API, o None si puede.
+
+    Lo usan el login y `get_current_user`. Una cuenta pendiente también está inactiva; se comprueba antes
+    para darle su propio mensaje (D5b): no la desactivó nadie, aún no la han aprobado.
+    """
+    if user.pending_approval:
+        return ApiError(403, "pending_approval", PENDING_APPROVAL_MESSAGE)
+    if not user.is_active:
+        return ApiError(403, "inactive_user", INACTIVE_USER_MESSAGE)
+    return None
+
+
 def get_current_user(
     token: str | None = Depends(oauth2_scheme), store: AuthStore = Depends(get_auth_store)
 ) -> User:
@@ -56,8 +74,9 @@ def get_current_user(
     if is_token_revoked(user, claims.issued_at):
         # La contraseña cambió después de emitir el token (AUTH-03): esa sesión ya no vale.
         raise unauthorized("session_revoked", "Tu contraseña cambió. Inicia sesión de nuevo.")
-    if not user.is_active:
-        raise ApiError(403, "inactive_user", "Esta cuenta está desactivada. Contacta con un administrador.")
+    blocked = account_blocked(user)
+    if blocked is not None:
+        raise blocked
     return user
 
 
@@ -69,9 +88,10 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
 
 
 def require_manager_or_admin(user: User = Depends(get_current_user)) -> User:
-    """Para las lecturas del reporte de negocio (`/reporting`): la dirección y los gerentes de operación."""
+    """Para lo que es de la dirección y los gerentes (matriz de permisos D6 del PR 7b): el reporte de
+    negocio, las alertas de precio, las compras y los cambios en el directorio de proveedores."""
     if user.role not in (Role.ADMIN, Role.MANAGER):
-        raise forbidden("Solo un administrador o un gerente puede consultar los reportes de negocio.")
+        raise forbidden("Solo un administrador o un gerente puede hacer esta operación.")
     return user
 
 

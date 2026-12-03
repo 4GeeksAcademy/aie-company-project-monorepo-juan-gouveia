@@ -13,10 +13,11 @@ from datetime import UTC, datetime, timedelta
 
 import jose.jwt
 import pytest
+from sqlmodel import Session
 
 from app.domains.users import service as user_service
 from app.domains.users.models import Role, User, UserCreate, UserUpdate
-from tests.auth.helpers import PASSWORD
+from tests.auth.helpers import PASSWORD, EmailDeps
 
 
 @pytest.fixture
@@ -49,6 +50,22 @@ def user_factory(auth_store):
         return user
 
     return create
+
+
+@pytest.fixture
+def email_deps(email_sender, inventory_engine):
+    """Dependencias de correo con el emisor falso (`email_sender.sent`) y la base de locales de pruebas."""
+    with Session(inventory_engine) as session:
+        yield EmailDeps(sender=email_sender, session=session)
+
+
+@pytest.fixture
+def pending_user(auth_store) -> User:
+    """Cuenta recién registrada (PR 7b): inactiva y pendiente de aprobación, con nombre en el perfil."""
+    user, _ = user_service.create_user(
+        auth_store, UserCreate(email="nueva@brasaland.com", password=PASSWORD, name="Nora Ruiz"), pending_approval=True
+    )
+    return user
 
 
 @pytest.fixture

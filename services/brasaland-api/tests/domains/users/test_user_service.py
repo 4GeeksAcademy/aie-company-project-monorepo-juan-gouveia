@@ -50,7 +50,7 @@ def test_name_and_contact_are_stored_in_profile_not_in_user(auth_store, tmp_path
     data = stored_json(auth_store, tmp_path)
     (user_document,) = data["users"].values()
     (profile_document,) = data["profiles"].values()
-    assert set(user_document) == {"id", "email", "hashed_password", "is_active", "role", "created_at"}
+    assert set(user_document) == {"id", "email", "hashed_password", "is_active", "pending_approval", "role", "created_at"}
     assert {"name", "phone", "address"} <= set(profile_document)
 
 

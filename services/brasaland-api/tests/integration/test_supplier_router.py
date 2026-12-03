@@ -11,12 +11,13 @@ BASE = "/api/v1/suppliers"
 
 
 @pytest.fixture
-def api(supplier_repository, auth_headers):
+def api(supplier_repository, manager_headers):
     """Cliente con la base temporal de conftest; el arranque la siembra con los 15 del briefing.
 
-    Envía el token de un usuario autenticado: las rutas de proveedores lo exigen (AUTH-01).
+    Envía el token de un gerente: las rutas de proveedores exigen sesión (AUTH-01), y las escrituras,
+    rol de admin o gerente (PR 7b; el rol `user` se prueba en `test_role_permissions.py`).
     """
-    with TestClient(app, headers=auth_headers) as client:
+    with TestClient(app, headers=manager_headers) as client:
         yield client
 
 
@@ -245,13 +246,13 @@ def test_delete_returns_404_for_missing_id(api):
 # --- Persistencia a través de la API ------------------------------------------------------
 
 
-def test_changes_survive_an_api_restart(auth_headers):
+def test_changes_survive_an_api_restart(manager_headers):
     # Dos arranques de la API sobre la misma base (la SQLite temporal de `inventory_engine`).
-    with TestClient(app, headers=auth_headers) as client:
+    with TestClient(app, headers=manager_headers) as client:
         client.patch(f"{BASE}/2/rate", json={"rate_per_unit": 28100})
         client.post(BASE, json=new_payload())
 
-    with TestClient(app, headers=auth_headers) as client:
+    with TestClient(app, headers=manager_headers) as client:
         suppliers = client.get(BASE).json()
     assert len(suppliers) == 16
     assert suppliers[1]["rate_per_unit"] == 28100.0

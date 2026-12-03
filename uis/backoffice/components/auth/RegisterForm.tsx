@@ -1,16 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useFormTelemetry } from "@/hooks/useFormTelemetry";
 import Button from "@/components/Button";
 import FormField from "@/components/FormField";
 import PasswordField from "@/components/PasswordField";
 import FormAlert from "@/components/auth/FormAlert";
-import { login, register } from "@/lib/auth/api";
+import { register } from "@/lib/auth/api";
 import { formErrorsFromApi } from "@/lib/auth/api-errors";
-import { safeNext } from "@/lib/auth/navigation";
 import {
   MAX_ADDRESS_LENGTH,
   MAX_NAME_LENGTH,
@@ -27,8 +26,10 @@ const EMPTY: RegisterValues = { email: "", password: "", name: "", phone: "", ad
 // Campos que la API puede señalar en `details`.
 const API_FIELDS = ["email", "password", "name", "phone", "address"] as const;
 
+// PR 7b (D5b): la cuenta nace pendiente de aprobación, así que no se inicia sesión al registrarse.
+const PENDING_APPROVAL_MESSAGE = "Tu cuenta está creada y pendiente de aprobación. Te avisaremos por correo.";
+
 export default function RegisterForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get("next");
   const loginHref = next ? `/login?next=${encodeURIComponent(next)}` : "/login";
@@ -40,8 +41,8 @@ export default function RegisterForm() {
   const [submitting, setSubmitting] = useState(false);
   const [apiFields, setApiFields] = useState<FieldErrors<RegisterValues>>({});
   const [apiMessage, setApiMessage] = useState<string | null>(null);
-  // La cuenta se creó pero el login automático falló: se invita a entrar a mano.
-  const [createdWithoutSession, setCreatedWithoutSession] = useState(false);
+  // La cuenta se creó y espera la aprobación de un admin.
+  const [created, setCreated] = useState(false);
 
   const errors = attempted ? validateRegister(values) : {};
   const shown = mergeFieldErrors(errors, apiFields);
@@ -65,46 +66,31 @@ export default function RegisterForm() {
     setApiMessage(null);
     setApiFields({});
 
-    const email = values.email.trim();
-    // Tras el éxito el formulario sigue bloqueado mientras navega: router.replace no se espera, y
-    // reactivarlo permitiría un segundo envío. En cualquier otro caso, finally lo libera.
-    let navigating = false;
     try {
-      try {
-        // Los campos de perfil vacíos no se envían: son opcionales.
-        await register({
-          email,
-          password: values.password,
-          ...(values.name.trim() && { name: values.name.trim() }),
-          ...(values.phone.trim() && { phone: values.phone.trim() }),
-          ...(values.address.trim() && { address: values.address.trim() }),
-        });
-      } catch (err) {
-        const result = formErrorsFromApi(err, API_FIELDS, "No se pudo crear la cuenta.");
-        setApiFields(result.fields);
-        setApiMessage(result.message);
-        return;
-      }
-
-      // La cuenta ya existe: si el login falla, se avisa de que hay que iniciar sesión a mano.
-      try {
-        await login(email, values.password);
-        navigating = true;
+      // Los campos de perfil vacíos no se envían: son opcionales.
+      await register({
+        email: values.email.trim(),
+        password: values.password,
+        ...(values.name.trim() && { name: values.name.trim() }),
+        ...(values.phone.trim() && { phone: values.phone.trim() }),
+        ...(values.address.trim() && { address: values.address.trim() }),
+      });
       formTelemetry.submitted();
-        router.replace(safeNext(next));
-      } catch {
-        setCreatedWithoutSession(true);
-      }
+      setCreated(true);
+    } catch (err) {
+      const result = formErrorsFromApi(err, API_FIELDS, "No se pudo crear la cuenta.");
+      setApiFields(result.fields);
+      setApiMessage(result.message);
     } finally {
-      if (!navigating) setSubmitting(false);
+      setSubmitting(false);
     }
   }
 
-  if (createdWithoutSession) {
+  if (created) {
     return (
       <div className="flex flex-col gap-4">
         <h1 className="text-xl font-semibold text-red-700 md:text-2xl">Cuenta creada</h1>
-        <FormAlert tone="info">Tu cuenta se creó, pero no se pudo iniciar sesión automáticamente.</FormAlert>
+        <FormAlert tone="info">{PENDING_APPROVAL_MESSAGE}</FormAlert>
         <Link
           href={loginHref}
           className="rounded-md bg-red-700 px-4 py-2 text-center text-sm font-semibold text-white hover:bg-red-800"

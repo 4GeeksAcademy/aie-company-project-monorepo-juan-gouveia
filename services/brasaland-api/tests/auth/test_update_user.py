@@ -8,11 +8,11 @@ from app.domains.auth.dependencies import get_current_user
 from app.domains.users import service as user_service
 from app.domains.users.models import Role, UserUpdate
 from app.domains.users.router import update_user
-from tests.auth.helpers import NEW_PASSWORD, PASSWORD, raises_api_error, request_reset
+from tests.auth.helpers import NEW_PASSWORD, PASSWORD, EmailDeps, raises_api_error, request_reset
 
 
-def update(store, user_id, current, **fields):
-    return update_user(user_id, UserUpdate(**fields), current=current, store=store)
+def update(store, user_id, current, deps: EmailDeps | None = None, **fields):
+    return update_user(user_id, UserUpdate(**fields), current=current, store=store, **(deps or EmailDeps()).update())
 
 
 # --- Camino feliz ---------------------------------------------------------------------------

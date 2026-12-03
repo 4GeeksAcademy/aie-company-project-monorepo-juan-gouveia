@@ -6,6 +6,7 @@ Reglas que aplica:
   enlaces de restablecimiento de contraseña.
 - El email es único (409 en el router).
 - Cambiar la contraseña, por cualquier vía, cierra las sesiones anteriores (`password_changed_at`).
+- Una cuenta registrada nace inactiva y pendiente de aprobación (PR 7b); activarla la aprueba.
 
 Los permisos (quién puede cambiar qué) los comprueba el router: estas funciones solo aplican cambios.
 """
@@ -25,14 +26,21 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
-def create_user(store: AuthStore, data: UserCreate, role: Role = Role.USER) -> tuple[User, Profile]:
-    """Registra un usuario con la contraseña hasheada y crea su perfil con los datos opcionales."""
+def create_user(
+    store: AuthStore, data: UserCreate, role: Role = Role.USER, *, pending_approval: bool = False
+) -> tuple[User, Profile]:
+    """Registra un usuario con la contraseña hasheada y crea su perfil con los datos opcionales.
+
+    Con `pending_approval` (el registro público, PR 7b) la cuenta nace inactiva hasta que un admin la
+    apruebe. Sin él (el script de admins y las pruebas), nace activa.
+    """
     # El hash es lento a propósito; se calcula fuera del bloqueo para no frenar otras peticiones.
     user = User(
         id=str(uuid.uuid4()),
         email=data.email,
         hashed_password=hash_password(data.password),
-        is_active=True,
+        is_active=not pending_approval,
+        pending_approval=pending_approval,
         role=role,
         created_at=datetime.now(UTC),
     )
@@ -61,14 +69,23 @@ def list_users(store: AuthStore) -> list[User]:
     return store.users.list()
 
 
+def list_active_admins(store: AuthStore) -> list[User]:
+    """Los admins que pueden actuar: activos y ya aprobados. Reciben el aviso de cada registro."""
+    return [user for user in store.users.list() if user.role == Role.ADMIN and user.is_active]
+
+
 def update_user(store: AuthStore, user_id: str, data: UserUpdate, now: datetime | None = None) -> User | None:
     """Aplica los campos enviados. None si no existe.
+
+    Activar la cuenta (`is_active: true`) la saca de la espera de aprobación (PR 7b).
 
     Si llega `password`, se guarda solo su hash y, como en el cambio y el restablecimiento de
     AUTH-03, se guarda `password_changed_at` (los tokens emitidos antes dejan de valer) y se anulan
     los enlaces de restablecimiento pendientes. Antes no se hacía (bug H-1 de AUTH-088).
     """
     changes = data.model_dump(mode="json", exclude_unset=True)
+    if changes.get("is_active") is True:
+        changes["pending_approval"] = False
     password_changed = "password" in changes
     if password_changed:
         changes["hashed_password"] = hash_password(changes.pop("password"))

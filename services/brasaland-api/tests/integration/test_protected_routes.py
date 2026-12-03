@@ -102,10 +102,11 @@ def test_with_token_signed_by_another_key_is_401(api, make_user, method, path, k
 
 
 @pytest.mark.parametrize(("method", "path", "kwargs", "ok"), PROTECTED_ROUTES, ids=IDS)
-def test_with_valid_token_works_as_before(api, auth_headers, method, path, kwargs, ok):
+def test_with_valid_token_works_as_before(api, manager_headers, method, path, kwargs, ok):
     # El arranque siembra los 15 proveedores del briefing; aún no hay análisis de incidentes (404),
     # y el CSV de prueba solo tiene una columna (422 missing_columns): son las respuestas de siempre.
-    response = call(api, method, path, kwargs, auth_headers)
+    # Con un gerente: desde el PR 7b, los cambios en proveedores no son del rol `user`.
+    response = call(api, method, path, kwargs, manager_headers)
     assert response.status_code in ok, response.json()
 
 

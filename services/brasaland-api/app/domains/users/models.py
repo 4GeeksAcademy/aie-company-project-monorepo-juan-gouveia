@@ -6,6 +6,10 @@ contacto viven en `Profile`. El hash de la contraseña nunca sale en una respues
 El local (`location_id`, PR 5, decisión D4; brecha B10 del plan de telemetría) va aquí, junto al rol,
 porque es un permiso y no un dato de contacto: gerentes y usuarios solo registran órdenes del
 inventario de su local, y sin local no registran ninguna. Lo asigna un admin.
+
+El registro es abierto pero con aprobación (PR 7b, decisión D4): una cuenta registrada nace inactiva y
+con `pending_approval`, y no puede iniciar sesión hasta que un admin la activa. Las cuentas guardadas
+antes no tienen el campo y valen como aprobadas.
 """
 
 from datetime import datetime
@@ -61,7 +65,8 @@ Password = Annotated[str, AfterValidator(_check_password)]
 class UserCreate(ProfileFields):
     """Entrada de POST /users: credenciales y, opcionalmente, el perfil inicial.
 
-    No acepta `role`: los registros nuevos siempre son `user`. Un admin cambia el rol después.
+    No acepta `role` ni `is_active`: los registros nuevos son `user` y esperan la aprobación de un admin,
+    que elige el rol y el local al aprobar.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -76,6 +81,7 @@ class UserUpdate(BaseModel):
     """Entrada de PUT /users/{id}: solo cambian los campos enviados.
 
     `role`, `is_active` y `location_id` solo los puede cambiar un admin; lo comprueba el router.
+    Activar una cuenta pendiente (`is_active: true`) es aprobarla.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -112,6 +118,10 @@ class UserPublic(BaseModel):
     location_id: int | None = Field(
         default=None, description="Local de la cuenta (1–14); null si no tiene. Solo registra órdenes de ese local"
     )
+    pending_approval: bool = Field(
+        default=False,
+        description="La cuenta se registró y espera a que un admin la apruebe (activándola) o la rechace (borrándola)",
+    )
     created_at: datetime
 
 
@@ -127,7 +137,8 @@ class User(UserPublic):
         return UserPublic(**self.model_dump(exclude={"hashed_password", "password_changed_at"}))
 
 
-USER_CREATED_MESSAGE = "Cuenta creada."
+# El texto lo decidió el desarrollador (PR 7b, D5b): sin inicio de sesión automático tras registrarse.
+USER_CREATED_MESSAGE = "Tu cuenta está creada y pendiente de aprobación. Te avisaremos por correo."
 
 
 class UserCreated(BaseModel):

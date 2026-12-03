@@ -13,7 +13,7 @@ from app.core.cors import PathScopedCORSMiddleware
 from app.core.database import get_engine, init_db
 from app.core.errors import ApiError, register_error_handlers
 from app.core.timing import register_timing_middleware
-from app.domains.auth.dependencies import get_current_user
+from app.domains.auth.dependencies import get_current_user, require_manager_or_admin
 from app.domains.auth.router import router as auth_router
 from app.domains.incidents.manager_router import router as incident_manager_router
 from app.domains.incidents.router import router as incidents_router
@@ -84,8 +84,9 @@ app.include_router(incidents_router, prefix=API_PREFIX, dependencies=PROTECTED)
 # Gestor de incidencias centralizado: mismo prefijo /incidents que el analizador del CSV.
 app.include_router(incident_manager_router, prefix=API_PREFIX, dependencies=PROTECTED)
 app.include_router(suppliers_router, prefix=API_PREFIX, dependencies=PROTECTED)
-# Compras (PR 6): compras consolidadas por proveedor, a partir de las entradas del inventario.
-app.include_router(procurement_router, prefix=API_PREFIX, dependencies=PROTECTED)
+# Compras (PR 6): compras consolidadas por proveedor, a partir de las entradas del inventario. Solo admin o
+# gerente (matriz de permisos D6 del PR 7b); la guarda incluye la de PROTECTED.
+app.include_router(procurement_router, prefix=API_PREFIX, dependencies=[Depends(require_manager_or_admin)])
 # Inventario (Hito 5): APIRouter con prefijo /inventory, datos en Supabase. Todas sus rutas exigen token.
 app.include_router(inventory_router, prefix=API_PREFIX, dependencies=PROTECTED)
 # Catálogo de los 14 locales (tabla `locations`, migración 004): solo lectura y con token.
