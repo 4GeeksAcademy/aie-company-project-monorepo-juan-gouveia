@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSession } from "@/hooks/useSession";
+import { hasRole } from "@/lib/auth/permissions";
+import { rolesForPath } from "@/lib/tools";
 
 // Las cuatro vistas del inventario (decisión F2) y las alertas de precio para Compras (PR 4, D3).
 const SECTIONS = [
@@ -15,14 +18,17 @@ const SECTIONS = [
 // Pestañas entre las vistas del inventario. La activa se compara con la ruta exacta, porque
 // /inventario/ordenes es prefijo de las rutas de entrada y salida. En móvil van en una rejilla de dos
 // columnas (con una sola fila desplazable, "Historial de órdenes" quedaba fuera de la vista); desde
-// sm, en una línea.
+// sm, en una línea. Solo las pestañas del rol de la cuenta: las alertas de precio son de admin y
+// gerente (PR 7b, D6), con los mismos roles que su herramienta en lib/tools.ts.
 export default function InventoryNav() {
   const pathname = usePathname();
+  const { user } = useSession();
+  const sections = SECTIONS.filter((section) => hasRole(user?.role, rolesForPath(section.href) ?? []));
 
   return (
     <nav aria-label="Secciones del inventario" className="mb-6 border-b border-red-200">
       <ul className="-mb-px grid grid-cols-2 gap-1 sm:flex">
-        {SECTIONS.map((section) => {
+        {sections.map((section) => {
           const active = pathname === section.href;
           return (
             <li key={section.href} className="sm:shrink-0">
