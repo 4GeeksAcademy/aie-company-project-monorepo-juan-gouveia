@@ -1,5 +1,6 @@
 // Cuentas del backoffice para la pantalla /cuentas (PR 7b, decisión D5): solo administradores.
 import type { Role } from "@/types/auth";
+import type { Country } from "@/types/inventory";
 
 // Una cuenta de GET /users (`UserListItem`): los datos públicos de la cuenta y el nombre de su perfil.
 export interface Account {
@@ -11,6 +12,8 @@ export interface Account {
   location_id: number | null;
   // Se registró y espera a que un admin la apruebe (activándola) o la rechace (borrándola).
   pending_approval: boolean;
+  // Países que un admin le abrió además del de su local (PR 10; solo gerentes).
+  extra_countries: Country[];
   created_at: string;
   name: string | null;
 }
@@ -27,6 +30,7 @@ export interface AccountChanges {
   role?: Role;
   is_active?: boolean;
   location_id?: number | null;
+  extra_countries?: Country[];
 }
 
 // Respuesta de PUT /users/{id} (`UserPublic`): la cuenta sin el nombre del perfil.

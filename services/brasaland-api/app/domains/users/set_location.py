@@ -8,7 +8,7 @@ opera el servidor, como `uv run create-admin`.
     uv run set-location ana@brasaland.com ninguno  # quita el local
 
 El local es un número del 1 al 14 (1–9 Colombia, 10–14 Florida; tabla `locations`). No toca el rol ni
-la contraseña.
+la contraseña. Quitar el local solo se permite a un admin (PR 10): el país de las demás cuentas sale de él.
 """
 
 import json
@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.domains.users import service
 from app.domains.users.database import AuthStore, get_auth_db_path
+from app.domains.users.exceptions import AccountRuleError
 from app.domains.users.models import MAX_LOCATION_ID, MIN_LOCATION_ID, Email, UserUpdate
 
 USAGE = "Uso: uv run set-location <email> <local del 1 al 14, o «ninguno» para quitarlo>"
@@ -72,7 +73,11 @@ def main(argv: list[str], store: AuthStore | None = None) -> int:
         if user.location_id == location_id:
             print(f"{email} ya tenía {_describe(location_id)}. No se hizo ningún cambio.")
             return 0
-        service.update_user(store, user.id, UserUpdate(location_id=location_id))
+        try:
+            service.update_user(store, user.id, UserUpdate(location_id=location_id))
+        except AccountRuleError as error:
+            _error(f"{error.message} No se hizo ningún cambio.")
+            return 1
         print(f"{email} ({user.role}) ahora tiene {_describe(location_id)}.")
         return 0
     except json.JSONDecodeError:

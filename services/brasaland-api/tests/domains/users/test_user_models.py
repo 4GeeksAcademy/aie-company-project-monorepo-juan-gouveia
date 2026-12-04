@@ -105,4 +105,4 @@ def test_public_user_has_no_password_hash():
     )
     public = user.to_public().model_dump()
     assert "hashed_password" not in public
-    assert set(public) == {"id", "email", "is_active", "role", "location_id", "pending_approval", "created_at"}
+    assert set(public) == {"id", "email", "is_active", "role", "location_id", "pending_approval", "extra_countries", "created_at"}

@@ -10,6 +10,10 @@ inventario de su local, y sin local no registran ninguna. Lo asigna un admin.
 El registro es abierto pero con aprobación (PR 7b, decisión D4): una cuenta registrada nace inactiva y
 con `pending_approval`, y no puede iniciar sesión hasta que un admin la activa. Las cuentas guardadas
 antes no tienen el campo y valen como aprobadas.
+
+Permisos por país (PR 10): el país de una cuenta es el de su local, así que toda cuenta que no es de admin
+necesita uno, y aprobar exige asignarlo. Un admin puede abrir a un gerente otros países
+(`extra_countries`); a un `user`, nunca.
 """
 
 from datetime import datetime
@@ -18,6 +22,7 @@ from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, model_validator
 
+from app.core.countries import CountryCode
 from app.core.security import BCRYPT_MAX_BYTES
 from app.domains.profiles.models import ProfileFields
 
@@ -39,6 +44,14 @@ MAX_LOCATION_ID = 14
 LocationId = Annotated[int, Field(ge=MIN_LOCATION_ID, le=MAX_LOCATION_ID, strict=True)]
 # Campos que pueden enviarse como null en PUT /users/{id}: null quita el local de la cuenta.
 NULLABLE_UPDATE_FIELDS = {"location_id"}
+
+
+def _unique_sorted(values: list[str]) -> list[str]:
+    return sorted(set(values))
+
+
+# Países que un admin abre a un gerente, además del de su local (PR 10): sin repetidos y en orden.
+ExtraCountries = Annotated[list[CountryCode], AfterValidator(_unique_sorted)]
 
 
 def _strip(value: Any) -> Any:
@@ -80,8 +93,9 @@ class UserCreate(ProfileFields):
 class UserUpdate(BaseModel):
     """Entrada de PUT /users/{id}: solo cambian los campos enviados.
 
-    `role`, `is_active` y `location_id` solo los puede cambiar un admin; lo comprueba el router.
-    Activar una cuenta pendiente (`is_active: true`) es aprobarla.
+    `role`, `is_active`, `location_id` y `extra_countries` solo los puede cambiar un admin; lo comprueba el
+    router. Activar una cuenta pendiente (`is_active: true`) es aprobarla. Las reglas que dependen del estado
+    final de la cuenta (local obligatorio, otros países solo para gerentes) las aplica el servicio.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -91,13 +105,18 @@ class UserUpdate(BaseModel):
     role: Role | None = Field(default=None, description="Solo admin: " + ", ".join(VALID_ROLES))
     is_active: bool | None = Field(default=None, description="Solo admin")
     location_id: LocationId | None = Field(
-        default=None, description="Solo admin: local de la cuenta (1–14); null para quitarlo"
+        default=None, description="Solo admin: local de la cuenta (1–14); null para quitarlo (solo a un admin)"
+    )
+    extra_countries: ExtraCountries | None = Field(
+        default=None, description='Solo admin, y solo para gerentes: países que ve además del de su local ("CO", "US"); [] los quita'
     )
 
     @model_validator(mode="after")
     def check_fields(self) -> "UserUpdate":
         if not self.model_fields_set:
-            raise ValueError("Envía al menos uno de estos campos: email, password, role, is_active, location_id.")
+            raise ValueError(
+                "Envía al menos uno de estos campos: email, password, role, is_active, location_id, extra_countries."
+            )
         nulls = sorted(
             name
             for name in self.model_fields_set - NULLABLE_UPDATE_FIELDS
@@ -121,6 +140,10 @@ class UserPublic(BaseModel):
     pending_approval: bool = Field(
         default=False,
         description="La cuenta se registró y espera a que un admin la apruebe (activándola) o la rechace (borrándola)",
+    )
+    extra_countries: list[CountryCode] = Field(
+        default_factory=list,
+        description="Solo gerentes: países que el admin le abrió además del de su local (PR 10)",
     )
     created_at: datetime
 

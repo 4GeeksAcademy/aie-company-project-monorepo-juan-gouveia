@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from app.core.errors import INTERNAL_ERROR_MESSAGE
 from app.domains.incidents.dependencies import get_incident_repository
+from app.domains.users.models import Role
 from app.main import app
 
 URL = "/api/v1/incidents"
@@ -18,8 +19,11 @@ VALID = {
 
 
 @pytest.fixture
-def api(auth_headers):
-    with TestClient(app, headers=auth_headers) as test_client:
+def api(make_user):
+    # Un admin ve y registra en todas las sedes, también `central` (PR 10; los demás, en
+    # test_incident_countries.py).
+    _, headers = make_user("admin@brasaland.com", role=Role.ADMIN)
+    with TestClient(app, headers=headers) as test_client:
         yield test_client
 
 

@@ -9,7 +9,7 @@ def test_sin_f1_counts_total_and_each_dimension(repository, add_incident):
     add_incident(status="resolved", category="customer_complaint", origin="customer", branch="medellin_laureles")
     add_incident(status="discarded", category="customer_complaint", origin="customer", branch="miami_doral")
 
-    summary = incident_summary(repository=repository)
+    summary = incident_summary(visible=None, repository=repository)
 
     assert summary.total == 3
     assert summary.by_status[IncidentStatus.OPEN] == summary.by_status[IncidentStatus.RESOLVED] == 1
@@ -21,7 +21,7 @@ def test_sin_f1_counts_total_and_each_dimension(repository, add_incident):
 
 
 def test_sin_l1_empty_database_has_every_briefing_value_at_zero(repository):
-    summary = incident_summary(repository=repository)
+    summary = incident_summary(visible=None, repository=repository)
 
     assert summary.total == 0
     # Todas las claves del briefing presentes: el panel no debe romperse por una clave ausente.
@@ -34,11 +34,11 @@ def test_sin_l1_empty_database_has_every_briefing_value_at_zero(repository):
 def test_sin_x1_after_status_changes_each_incident_counts_once_in_its_current_status(repository, add_incident):
     first = add_incident()
     second = add_incident()
-    update_incident_status(first.id, StatusUpdate(status="in_progress"), repository=repository)
-    update_incident_status(first.id, StatusUpdate(status="resolved"), repository=repository)
-    update_incident_status(second.id, StatusUpdate(status="discarded"), repository=repository)
+    update_incident_status(first.id, StatusUpdate(status="in_progress"), visible=None, repository=repository)
+    update_incident_status(first.id, StatusUpdate(status="resolved"), visible=None, repository=repository)
+    update_incident_status(second.id, StatusUpdate(status="discarded"), visible=None, repository=repository)
 
-    summary = incident_summary(repository=repository)
+    summary = incident_summary(visible=None, repository=repository)
 
     assert summary.total == 2
     assert summary.by_status == {

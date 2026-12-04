@@ -10,7 +10,7 @@ from app.domains.inventory import models
 from app.domains.inventory.models import IngredientEntry, IngredientExit
 from app.domains.inventory.router import get_product
 from app.domains.inventory.service import list_orders
-from tests.helpers import raises_api_error
+from tests.helpers import ALL_COUNTRIES, raises_api_error
 
 
 def count(session, model) -> int:
@@ -48,7 +48,7 @@ def test_exit_reduces_stock_and_keeps_reason_and_user(add_ingredient, add_entry,
     exit_ = add_exit(quantity=3.0, reason="waste", location_id=9)
 
     assert (exit_.reason, exit_.location_id, exit_.user_uuid) == ("waste", 9, user.id)
-    assert get_product(1, session=session).current_stock == 47.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 47.0
 
 
 def test_exit_can_leave_stock_exactly_at_zero(add_ingredient, add_entry, add_exit, session):
@@ -56,7 +56,7 @@ def test_exit_can_leave_stock_exactly_at_zero(add_ingredient, add_entry, add_exi
     add_entry(quantity=12.5)
     add_exit(quantity=12.5)
 
-    assert get_product(1, session=session).current_stock == 0.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 0.0
 
 
 def test_exit_above_stock_is_rejected_before_writing(add_ingredient, add_entry, add_exit, session):
@@ -71,7 +71,7 @@ def test_exit_above_stock_is_rejected_before_writing(add_ingredient, add_entry, 
         "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Centro. Disponible: 40, solicitado: 40.5."
     )
     assert count(session, IngredientExit) == 1
-    assert get_product(1, session=session).current_stock == 40.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 40.0
 
 
 def test_exit_of_ingredient_without_entries_is_rejected(add_ingredient, add_exit, session):
@@ -96,7 +96,7 @@ def test_rejected_exit_does_not_block_the_next_one(add_ingredient, add_entry, ad
         add_exit(quantity=6.0)
 
     assert add_exit(quantity=5.0).quantity == 5.0
-    assert get_product(1, session=session).current_stock == 0.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 0.0
 
 
 # --- Listado ---------------------------------------------------------------------------------

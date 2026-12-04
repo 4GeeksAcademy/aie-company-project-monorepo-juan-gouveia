@@ -13,3 +13,7 @@ def raises_api_error(status_code: int, code: str):
     with pytest.raises(ApiError) as info:
         yield info
     assert (info.value.status_code, info.value.code) == (status_code, code)
+
+
+# Países que ve un admin (PR 10): para las pruebas que llaman a las rutas directamente, sin `get_visible_countries`.
+ALL_COUNTRIES = ["CO", "US"]

@@ -197,16 +197,17 @@ def make_user(auth_store):
 
 @pytest.fixture
 def auth_headers(make_user):
-    """Cabeceras con el token de un usuario normal (rol `user`), para llamar a rutas protegidas."""
-    _, headers = make_user("equipo@brasaland.com")
+    """Cabeceras con el token de un usuario normal (rol `user`), para llamar a rutas protegidas. Su local es
+    Medellín Centro (1): ve los datos de Colombia (PR 10)."""
+    _, headers = make_user("equipo@brasaland.com", location_id=1)
     return headers
 
 
 @pytest.fixture
 def manager_headers(make_user):
     """Cabeceras con el token de un gerente: los cambios en proveedores y las compras son de admin o
-    gerente (matriz de permisos D6 del PR 7b)."""
-    _, headers = make_user("gerencia@brasaland.com", role=Role.MANAGER)
+    gerente (matriz de permisos D6 del PR 7b). Su local es Medellín Centro (1): ve los datos de Colombia (PR 10)."""
+    _, headers = make_user("gerencia@brasaland.com", role=Role.MANAGER, location_id=1)
     return headers
 
 

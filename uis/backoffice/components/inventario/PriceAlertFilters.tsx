@@ -1,5 +1,9 @@
+"use client";
+
 import Button from "@/components/Button";
 import LabeledSelect from "@/components/LabeledSelect";
+import { useSession } from "@/hooks/useSession";
+import { seesSeveralCountries } from "@/lib/auth/countries";
 import { COUNTRY_DESCRIPTIONS } from "@/lib/inventory-labels";
 import {
   DIRECTION_OPTIONS,
@@ -17,8 +21,10 @@ interface PriceAlertFiltersProps {
 }
 
 // Filtros de las alertas de precio: periodo (7, 30 o 90 días), país y sentido. Los aplica la API
-// (GET /inventory/price-alerts?days=&country=&direction=).
+// (GET /inventory/price-alerts?days=&country=&direction=). El país solo se ofrece a quien ve los dos (PR 10):
+// al resto, la API ya le da solo el suyo.
 export default function PriceAlertFilters({ filters, onChange, onReset, changed }: PriceAlertFiltersProps) {
+  const { user } = useSession();
   return (
     <div className="flex flex-wrap items-end gap-3">
       <LabeledSelect
@@ -27,13 +33,15 @@ export default function PriceAlertFilters({ filters, onChange, onReset, changed 
         options={WINDOW_OPTIONS}
         onChange={(value) => onChange({ ...filters, days: Number(value) as Filters["days"] })}
       />
-      <LabeledSelect
-        label="País"
-        value={filters.country}
-        options={COUNTRY_DESCRIPTIONS}
-        placeholder="Los dos"
-        onChange={(value: Country | "") => onChange({ ...filters, country: value })}
-      />
+      {seesSeveralCountries(user) && (
+        <LabeledSelect
+          label="País"
+          value={filters.country}
+          options={COUNTRY_DESCRIPTIONS}
+          placeholder="Los dos"
+          onChange={(value: Country | "") => onChange({ ...filters, country: value })}
+        />
+      )}
       <LabeledSelect
         label="Variación"
         value={filters.direction}

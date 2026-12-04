@@ -15,7 +15,7 @@ convierte en `IncidentsUnavailable`, que el router responde con 503.
 # Las anotaciones se evalúan en diferido: dentro de la clase, `list` es el método y no el tipo.
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, TypeVar
 
@@ -79,13 +79,17 @@ class IncidentRepository:
         category: IncidentCategory | None = None,
         limit: int | None = None,
         offset: int = 0,
+        branches: Collection[str] | None = None,
     ) -> tuple[list[Incident], int]:
-        """Una página del listado y el total que cumple los filtros (dos consultas)."""
+        """Una página del listado y el total que cumple los filtros (dos consultas). Con `branches`, solo las
+        de esas sedes (las que ve la cuenta, PR 10)."""
         filters = {"status": status, "origin": origin, "branch": branch, "category": category}
         # str(): admite el enum o su valor en texto, como hacía TinyDB.
         conditions = [
             col(getattr(IncidentRow, field)) == str(value) for field, value in filters.items() if value is not None
         ]
+        if branches is not None:
+            conditions.append(col(IncidentRow.branch).in_(list(branches)))
 
         def query(session: Session) -> tuple[list[Incident], int]:
             total = session.exec(select(func.count()).select_from(IncidentRow).where(*conditions)).one()
@@ -108,21 +112,27 @@ class IncidentRepository:
 
         return self._run(query)
 
-    def summary(self) -> IncidentSummary:
-        """Totales por estado, categoría, origen y sede, con todos los valores aunque estén en 0."""
+    def summary(self, branches: Collection[str] | None = None) -> IncidentSummary:
+        """Totales por estado, categoría, origen y sede, con todos los valores aunque estén en 0.
 
-        def count_by(session: Session, field: str, values: type) -> dict:
+        Con `branches` (las sedes que ve la cuenta, PR 10), solo cuentan las incidencias de esas sedes, y el
+        desglose por sede solo las lista a ellas.
+        """
+        conditions = [] if branches is None else [col(IncidentRow.branch).in_(list(branches))]
+        branch_values = list(Branch) if branches is None else [value for value in Branch if value.value in branches]
+
+        def count_by(session: Session, field: str, values) -> dict:
             column = col(getattr(IncidentRow, field))
-            counts = dict(session.exec(select(column, func.count()).group_by(column)).all())
+            counts = dict(session.exec(select(column, func.count()).where(*conditions).group_by(column)).all())
             return {value: counts.get(value.value, 0) for value in values}
 
         def query(session: Session) -> IncidentSummary:
             return IncidentSummary(
-                total=session.exec(select(func.count()).select_from(IncidentRow)).one(),
+                total=session.exec(select(func.count()).select_from(IncidentRow).where(*conditions)).one(),
                 by_status=count_by(session, "status", IncidentStatus),
                 by_category=count_by(session, "category", IncidentCategory),
                 by_origin=count_by(session, "origin", IncidentOrigin),
-                by_branch=count_by(session, "branch", Branch),
+                by_branch=count_by(session, "branch", branch_values),
             )
 
         return self._run(query)

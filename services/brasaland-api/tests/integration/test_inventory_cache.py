@@ -145,9 +145,9 @@ def test_la_cache_no_salta_la_autenticacion(api, headers, beef):
 
 
 def test_la_respuesta_no_depende_del_usuario(api, headers, beef, make_user):
-    # La clave es compartida porque ningún dato de la respuesta depende de quién pregunta: otro
-    # usuario recibe exactamente lo mismo que recibiría sin caché.
-    _, other_headers = make_user("compras@brasaland.com")
+    # La clave es compartida porque ningún dato de la respuesta depende de quién pregunta, solo de los
+    # países que ve (PR 10, en la clave): otro admin recibe exactamente lo mismo que recibiría sin caché.
+    _, other_headers = make_user("compras@brasaland.com", role=Role.ADMIN)
     mine = api.get(ORDERS, headers=headers)
 
     theirs = api.get(ORDERS, headers=other_headers)

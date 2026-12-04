@@ -3,7 +3,7 @@
 from app.domains.inventory.router import get_product
 from app.domains.inventory.schemas import Country, IngredientRead
 from app.domains.inventory.service import list_ingredients
-from tests.helpers import raises_api_error
+from tests.helpers import ALL_COUNTRIES, raises_api_error
 
 # --- Crear -----------------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ def test_stock_is_entries_minus_exits(add_ingredient, add_entry, add_exit, sessi
     add_exit(quantity=25.0)
     add_exit(quantity=3.0, reason="waste")
 
-    assert get_product(1, session=session).current_stock == 52.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 52.0
     assert list_ingredients(session)[0].current_stock == 52.0
 
 
@@ -64,7 +64,7 @@ def test_current_stock_is_the_total_of_all_locations(add_ingredient, add_entry, 
     add_entry(quantity=5.0, location_id=2)
     add_exit(quantity=4.0, location_id=2)
 
-    product = get_product(1, session=session)
+    product = get_product(1, visible=ALL_COUNTRIES, session=session)
     assert product.current_stock == 11.0
     assert [(item.location_id, item.stock) for item in product.stock_by_location] == [(1, 10.0), (2, 1.0)]
 
@@ -85,9 +85,9 @@ def test_decimal_quantities_do_not_leave_float_noise(add_ingredient, add_entry, 
     add_entry(quantity=0.2)
     add_exit(quantity=0.3)
 
-    assert get_product(1, session=session).current_stock == 0.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 0.0
 
 
 def test_missing_ingredient_is_404(session):
     with raises_api_error(404, "ingredient_not_found"):
-        get_product(99, session=session)
+        get_product(99, visible=ALL_COUNTRIES, session=session)

@@ -1,4 +1,5 @@
 // Tipos de los dominios auth, users y profiles de la API de Brasaland (ticket AUTH-01).
+import type { Country } from "@/types/inventory";
 
 export type Role = "admin" | "manager" | "user";
 
@@ -41,6 +42,11 @@ export interface CurrentUser {
   role: Role;
   // Local de la cuenta (1–14) o null (PR 5, D4): gerentes y usuarios solo registran órdenes de él.
   location_id: number | null;
+  // Países que ve la cuenta (PR 10): admin, los dos; gerente, el de su local más los que le abrió un admin;
+  // usuario, el de su local. Vacío sin local.
+  countries: Country[];
+  // Países que un admin le abrió además del de su local (solo gerentes).
+  extra_countries: Country[];
   profile: Profile | null;
 }
 

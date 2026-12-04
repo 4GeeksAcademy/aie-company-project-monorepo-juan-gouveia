@@ -7,6 +7,9 @@ Reglas que aplica:
 - El email es único (409 en el router).
 - Cambiar la contraseña, por cualquier vía, cierra las sesiones anteriores (`password_changed_at`).
 - Una cuenta registrada nace inactiva y pendiente de aprobación (PR 7b); activarla la aprueba.
+- Permisos por país (PR 10): aprobar exige un local, una cuenta que no es de admin no puede quedarse sin
+  él (su país sale del local), y solo un gerente puede ver otros países (`extra_countries`); si deja de
+  serlo, los pierde.
 
 Los permisos (quién puede cambiar qué) los comprueba el router: estas funciones solo aplican cambios.
 """
@@ -17,7 +20,7 @@ from datetime import UTC, datetime
 from app.core.security import hash_password, verify_password
 from app.domains.profiles.models import Profile
 from app.domains.users.database import AuthStore
-from app.domains.users.exceptions import DuplicateEmailError
+from app.domains.users.exceptions import AccountRuleError, DuplicateEmailError
 from app.domains.users.models import Role, User, UserCreate, UserUpdate
 
 
@@ -74,8 +77,39 @@ def list_active_admins(store: AuthStore) -> list[User]:
     return [user for user in store.users.list() if user.role == Role.ADMIN and user.is_active]
 
 
+APPROVAL_NEEDS_LOCATION = "Para aprobar una cuenta, asígnale un local."
+LOCATION_REQUIRED = "Una cuenta que no es de admin necesita un local: su país sale de él."
+EXTRA_COUNTRIES_ONLY_MANAGERS = "Solo un gerente puede ver otros países."
+# Campos cuyo cambio obliga a revisar las reglas de país de la cuenta.
+ACCOUNT_RULE_FIELDS = {"role", "is_active", "location_id", "extra_countries"}
+
+
+def apply_account_rules(current: User, changes: dict) -> None:
+    """Comprueba las reglas de país (PR 10) con el estado final de la cuenta y completa `changes`.
+
+    Lanza `AccountRuleError` si el cambio no se permite. Solo mira los cambios de rol, estado, local y
+    países: editar el email o la contraseña de una cuenta antigua sin local no se bloquea. El local solo se
+    exige a una cuenta que queda activa: desactivar una cuenta sin local, o quitárselo a una desactivada,
+    se permite (no puede entrar, y reactivarla volverá a pedirlo).
+    """
+    if not ACCOUNT_RULE_FIELDS & changes.keys():
+        return
+    role = Role(changes.get("role", current.role))
+    location_id = changes.get("location_id", current.location_id)
+    active = changes.get("is_active", current.is_active)
+    if current.pending_approval and active and location_id is None:
+        raise AccountRuleError("location_id", APPROVAL_NEEDS_LOCATION)
+    if role != Role.ADMIN and active and location_id is None:
+        raise AccountRuleError("location_id", LOCATION_REQUIRED)
+    if role != Role.MANAGER:
+        if changes.get("extra_countries"):
+            raise AccountRuleError("extra_countries", EXTRA_COUNTRIES_ONLY_MANAGERS)
+        if current.extra_countries:
+            changes["extra_countries"] = []
+
+
 def update_user(store: AuthStore, user_id: str, data: UserUpdate, now: datetime | None = None) -> User | None:
-    """Aplica los campos enviados. None si no existe.
+    """Aplica los campos enviados. None si no existe; `AccountRuleError` si rompe una regla de país.
 
     Activar la cuenta (`is_active: true`) la saca de la espera de aprobación (PR 7b).
 
@@ -93,6 +127,10 @@ def update_user(store: AuthStore, user_id: str, data: UserUpdate, now: datetime 
         now = (now or datetime.now(UTC)).replace(microsecond=0)
         changes["password_changed_at"] = now.isoformat()
     with store.lock:
+        current = store.users.get(user_id)
+        if current is None:
+            return None
+        apply_account_rules(current, changes)
         if "email" in changes:
             owner = store.users.get_by_email(changes["email"])
             if owner is not None and owner.id != user_id:

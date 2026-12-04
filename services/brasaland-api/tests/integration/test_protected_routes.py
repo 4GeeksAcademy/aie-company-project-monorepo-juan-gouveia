@@ -14,21 +14,23 @@ from jose import jwt
 
 from app.core.security import ALGORITHM, create_access_token
 
+# De Colombia, el país de las cuentas de prueba (Medellín Centro; PR 10).
 SUPPLIER = {
     "name": "Proveedor de Prueba",
-    "country": "USA",
+    "country": "Colombia",
     "categories": ["lacteos"],
-    "rate_per_unit": 3.2,
-    "currency": "USD",
+    "rate_per_unit": 3200.0,
+    "currency": "COP",
     "status": "active",
 }
 CSV = {"file": ("incidentes.csv", b"incident_id\n1\n", "text/csv")}
+# En una sede de Colombia, el país de las cuentas de prueba (PR 10).
 INCIDENT = {
     "title": "Freidora sin temperatura",
     "description": "La freidora 2 no pasa de 120 grados.",
     "category": "equipment_failure",
     "origin": "branch",
-    "branch": "miami_doral",
+    "branch": "medellin_centro",
 }
 
 # (método, ruta, argumentos de la petición, códigos esperados con un token válido)

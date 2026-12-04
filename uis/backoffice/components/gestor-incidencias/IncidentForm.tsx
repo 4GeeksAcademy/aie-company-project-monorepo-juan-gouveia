@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { useFormTelemetry } from "@/hooks/useFormTelemetry";
+import { useSession } from "@/hooks/useSession";
+import { branchOptionsFor } from "@/lib/auth/countries";
 import Button from "@/components/Button";
 import FormField from "@/components/FormField";
 import LabeledSelect from "@/components/LabeledSelect";
@@ -39,6 +41,9 @@ type Message = { tone: "error" | "success"; text: string };
 // - Los errores de la API se muestran con su mensaje en español; si señalan un campo, junto a él.
 // - Tras el éxito, el formulario se limpia y muestra una confirmación.
 export default function IncidentForm() {
+  // Solo las sedes de los países que ve la cuenta; central, solo un admin (PR 10, D1).
+  const { user } = useSession();
+  const isAdmin = user?.role === "admin";
   const [values, setValues] = useState<IncidentFormValues>(EMPTY_INCIDENT_FORM);
   // Telemetría: errores de validación y abandono del formulario (solo nombres de campo).
   const formTelemetry = useFormTelemetry("incident");
@@ -189,7 +194,7 @@ export default function IncidentForm() {
         <LabeledSelect
           label="Sede (branch)"
           value={values.branch}
-          options={BRANCH_LABELS}
+          options={branchOptionsFor(BRANCH_LABELS, user)}
           onChange={(value) => setField("branch", value)}
           placeholder="Elige una sede"
           required
@@ -198,7 +203,11 @@ export default function IncidentForm() {
           invalid={Boolean(errors.branch)}
           disabled={submitting}
         >
-          <span className="text-xs text-gray-600">Usa «Central (Medellín / Miami)» si no corresponde a un local.</span>
+          <span className="text-xs text-gray-600">
+            {isAdmin
+              ? "Usa «Central (Medellín / Miami)» si no corresponde a un local."
+              : "Solo las sedes de tu país. Si no corresponde a un local, pide a un administrador que la registre en central."}
+          </span>
           {errors.branch && <span className="text-xs text-red-700">{errors.branch}</span>}
         </LabeledSelect>
       </div>

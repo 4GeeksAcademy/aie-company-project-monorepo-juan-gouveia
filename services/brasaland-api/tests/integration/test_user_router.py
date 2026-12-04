@@ -108,7 +108,17 @@ def test_list_item_is_the_public_account_plus_the_profile_name(api, make_user):
 
     (ana, _) = api.get(USERS, headers=admin_headers).json()
 
-    assert set(ana) == {"id", "email", "is_active", "role", "location_id", "pending_approval", "created_at", "name"}
+    assert set(ana) == {
+        "id",
+        "email",
+        "is_active",
+        "role",
+        "location_id",
+        "pending_approval",
+        "extra_countries",
+        "created_at",
+        "name",
+    }
     assert ana["name"] == "Ana"
 
 

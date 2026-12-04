@@ -9,6 +9,8 @@ las reglas están en service.py.
   (`DELETE`). Las dos avisan por correo a quien se registró (D5 y D5b).
 - Un admin no puede desactivarse, quitarse el rol de admin ni borrar su cuenta: así siempre queda alguien
   que administre (D5).
+- Permisos por país (PR 10): aprobar exige un local, una cuenta que no es de admin no se queda sin él, y
+  solo un gerente puede tener `extra_countries`. Las reglas están en el servicio; aquí son un 422.
 
 Los correos salen en segundo plano con `send_safely`, después de responder: un fallo del proveedor solo
 se registra.
@@ -28,7 +30,7 @@ from app.domains.users import service
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
 from app.domains.users.emails import build_approved_email, build_registration_email, build_rejected_email
-from app.domains.users.exceptions import DuplicateEmailError
+from app.domains.users.exceptions import AccountRuleError, DuplicateEmailError
 from app.domains.users.models import (
     USER_CREATED_MESSAGE,
     Role,
@@ -52,7 +54,7 @@ FORBIDDEN = {
 NOT_FOUND = {404: {"description": "No existe ningún usuario con ese ID (`user_not_found`)"}}
 CONFLICT = {409: {"description": "Ya existe un usuario con ese email (`duplicate_email`)"}}
 INVALID = {422: {"description": "Entrada inválida (`invalid_request`, con `details` por campo)"}}
-ADMIN_ONLY_FIELDS = {"role", "is_active", "location_id"}
+ADMIN_ONLY_FIELDS = {"role", "is_active", "location_id", "extra_countries"}
 SELF_LOCKOUT_MESSAGE = "No puedes desactivar tu cuenta, quitarte el rol de administrador ni borrarla."
 
 logger = console_logger("api.users")
@@ -60,6 +62,10 @@ logger = console_logger("api.users")
 
 def duplicate_email(error: DuplicateEmailError) -> ApiError:
     return ApiError(409, "duplicate_email", f"Ya existe un usuario con el email {error.email}.")
+
+
+def account_rule(error: AccountRuleError) -> ApiError:
+    return ApiError(422, "invalid_request", error.message, details=[{"field": error.field, "message": error.message}])
 
 
 def not_found(user_id: str) -> ApiError:
@@ -170,10 +176,14 @@ def update_user(
     (el local de la cuenta; null lo quita), solo un admin.
 
     Activar una cuenta pendiente (`is_active: true`) la aprueba, y quien se registró recibe un correo con
-    su rol, su local y el enlace al login. Un admin no puede desactivarse ni quitarse el rol de admin."""
+    su rol, su local y el enlace al login. Un admin no puede desactivarse ni quitarse el rol de admin.
+
+    Permisos por país (PR 10): aprobar exige `location_id`, a una cuenta que no es de admin no se le puede
+    quitar, y `extra_countries` (los países que un gerente ve además del suyo) solo vale para gerentes;
+    si la cuenta deja de ser gerente, los pierde. Si no, 422."""
     ensure_self_or_admin(current, user_id)
     if ADMIN_ONLY_FIELDS & data.model_fields_set and current.role != Role.ADMIN:
-        raise forbidden("Solo un administrador puede cambiar role, is_active o location_id.")
+        raise forbidden("Solo un administrador puede cambiar role, is_active, location_id o extra_countries.")
     if locks_out_admin(current, user_id, data):
         raise forbidden(SELF_LOCKOUT_MESSAGE)
     before = service.get_user_by_id(store, user_id)
@@ -181,6 +191,8 @@ def update_user(
         user = service.update_user(store, user_id, data)
     except DuplicateEmailError as error:
         raise duplicate_email(error) from None
+    except AccountRuleError as error:
+        raise account_rule(error) from None
     if user is None:
         raise not_found(user_id)
     if before is not None and before.pending_approval and not user.pending_approval:

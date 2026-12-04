@@ -7,15 +7,22 @@ dependencia (en el endpoint o al registrar un router) para que la ruta exija un 
   emitido antes del último cambio de contraseña → 401, con la cabecera `WWW-Authenticate: Bearer`.
 - Token válido de una cuenta pendiente de aprobación (PR 7b) o desactivada, o acceso a un recurso
   ajeno → 403.
+
+`get_visible_countries` da los países que puede ver la cuenta (PR 10): admin, todos; gerente, el de su local
+más los que le abrió un admin (`extra_countries`); usuario, el de su local. Sin local, ninguno.
 """
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import OAuth2PasswordBearer
+from sqlmodel import Session
 
 from app.core.config import API_PREFIX
+from app.core.countries import COUNTRY_CODES, CountryCode
+from app.core.database import get_db
 from app.core.errors import ApiError
 from app.core.security import InvalidTokenError, TokenExpiredError, decode_access_token_claims
 from app.domains.auth.passwords import is_token_revoked
+from app.domains.locations import service as locations_service
 from app.domains.users.database import AuthStore
 from app.domains.users.dependencies import get_auth_store
 from app.domains.users.models import Role, User
@@ -102,3 +109,35 @@ def ensure_self_or_admin(current: User, user_id: str) -> None:
     """
     if current.id != user_id and current.role != Role.ADMIN:
         raise forbidden("Solo puedes acceder a tu propia cuenta.")
+
+
+def visible_countries(user: User, location_countries: dict[int, str]) -> list[CountryCode]:
+    """Los países que ve `user`, en el orden de `COUNTRY_CODES`. `location_countries` es el país de cada local."""
+    if user.role == Role.ADMIN:
+        return list(COUNTRY_CODES)
+    own = location_countries.get(user.location_id) if user.location_id is not None else None
+    allowed = {own} if own is not None else set()
+    if user.role == Role.MANAGER:
+        allowed.update(user.extra_countries)
+    return [code for code in COUNTRY_CODES if code in allowed]
+
+
+def get_visible_countries(
+    user: User = Depends(get_current_user), session: Session = Depends(get_db)
+) -> list[CountryCode]:
+    """Dependencia: los países visibles de la cuenta autenticada. Un admin no necesita el catálogo de locales;
+    para el resto, si no se puede leer, responde el 503 `locations_unavailable`."""
+    if user.role == Role.ADMIN:
+        return list(COUNTRY_CODES)
+    try:
+        countries = locations_service.location_countries(session)
+    except locations_service.LocationsUnavailable as error:
+        raise locations_service.unavailable_response(error) from error
+    return visible_countries(user, countries)
+
+
+
+def remember_visible_countries(request: Request, countries: list[CountryCode] = Depends(get_visible_countries)) -> None:
+    """Guarda los países visibles en `request.state` para los routers que no pueden importar `auth`
+    (compras; ver `app.core.countries.request_countries`)."""
+    request.state.visible_countries = countries

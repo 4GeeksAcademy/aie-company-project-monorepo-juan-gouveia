@@ -474,7 +474,7 @@ ALERTS = f"{BASE}/price-alerts"
 
 @pytest.mark.parametrize("role", [Role.MANAGER, Role.ADMIN])
 def test_price_alerts_are_for_managers_and_admins(api, make_user, beef, price_alert, role):
-    _, user_headers = make_user(f"{role.value}@brasaland.com", role=role)
+    _, user_headers = make_user(f"{role.value}@brasaland.com", role=role, location_id=1)
 
     response = api.get(ALERTS, params={"environment": "development"}, headers=user_headers)
 

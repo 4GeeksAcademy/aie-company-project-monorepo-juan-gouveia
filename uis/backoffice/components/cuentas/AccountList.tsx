@@ -1,7 +1,14 @@
 "use client";
 
 import Button from "@/components/Button";
-import { accountStatus, displayName, ROLE_LABELS, SELF_HINT, STATUS_LABELS } from "@/lib/cuentas/accounts";
+import {
+  accountStatus,
+  displayName,
+  extraCountriesLabel,
+  ROLE_LABELS,
+  SELF_HINT,
+  STATUS_LABELS,
+} from "@/lib/cuentas/accounts";
 import { formatDate } from "@/lib/format";
 import { locationName } from "@/lib/locations";
 import type { Account, AccountStatus } from "@/types/accounts";
@@ -69,6 +76,9 @@ export default function AccountList({ accounts, locations, currentUserId, busyId
                   <span className="text-gray-600">Sin local</span>
                 ) : (
                   locationName(locations, account.location_id)
+                )}
+                {extraCountriesLabel(account) && (
+                  <span className="block text-xs text-gray-600">{extraCountriesLabel(account)}</span>
                 )}
               </p>
 

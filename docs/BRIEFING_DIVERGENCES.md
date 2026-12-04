@@ -38,6 +38,7 @@ Registro de cada punto en que la implementación se aparta de un briefing o de l
 25. [TinyDB a Supabase (PR 6)](#tinydb-a-supabase-pr-6) (proveedores e incidencias en Supabase, unión con el inventario y huecos de Compras, rama `feature/tinydb-to-supabase`)
 26. [Sesión en una cookie `httpOnly` (PR 7a)](#sesión-en-una-cookie-httponly-pr-7a) (riesgos de AUTH-02, rama `feature/auth-cookie-session`)
 27. [Registro con aprobación, cuentas y permisos por rol (PR 7b)](#registro-con-aprobación-cuentas-y-permisos-por-rol-pr-7b) (riesgos de AUTH-02, rama `feature/accounts-approval`)
+28. [Permisos por país (PR 10)](#permisos-por-país-pr-10) (pendiente de la propuesta de arquitectura, rama `feature/country-permissions`)
 
 ---
 
@@ -2384,3 +2385,54 @@ Salen con Resend, como el restablecimiento de contraseña (AUTH-03), y con `send
 | `/cuentas` y el contador de pendientes | ✅ | `uis/backoffice/__tests__/cuentas/` (estado, filtro, orden y contador) |
 | Cada rol ve solo sus herramientas | ✅ | `__tests__/navigation/tools.test.ts` y `__tests__/auth/permissions.test.ts`; en el navegador, una cuenta de cada rol (prueba del desarrollador, 2026-12-04) |
 | Sin regresiones | ✅ | API: `uv run pytest` (1502) y `uvx ruff@0.17.6 check .`; backoffice: Jest (572), `tsc`, ESLint y `npm run build` |
+
+## Permisos por país (PR 10)
+
+Rama `feature/country-permissions` (2026-12-04). Pendiente de la propuesta de arquitectura (sección 7) y del PR 7. Decisiones del desarrollador en `memory-bank/progress.md`.
+
+Brasaland opera en Colombia (`CO`) y Florida (`US`). Hasta este PR, cualquier cuenta con sesión veía los datos de los dos países. **Los briefings del inventario, del directorio de proveedores, del gestor de incidencias y del pipeline suponen que se lista todo; ahora cada cuenta ve solo sus países.** Los valores esperados de cada briefing se siguen cumpliendo consultando como admin, y no cambia ningún nombre ni valor.
+
+| Tema | Briefing | Implementación | Motivo |
+| --- | --- | --- | --- |
+| País de una cuenta | — | El de su local; no se guarda aparte. Aprobar exige local, y una cuenta activa que no es de admin no puede quedarse sin él (422 con el campo `location_id`) | Que el país no pueda contradecir al local (decisiones 1 y 2) |
+| Países visibles | — | Admin, los dos; gerente, el de su local más los que le abra un admin (`extra_countries`); usuario, el de su local. `GET /auth/me` los devuelve en `countries` | Nadie salvo el admin ve otro país; un `user` no tiene motivo para hacerlo (decisión 3) |
+| Inventario (Hito 5) | `GET /inventory/products` y `GET /inventory/orders` listan todo | Solo los ingredientes, órdenes y alertas de precio de los países visibles | Decisión 3 |
+| Directorio de proveedores | `GET /suppliers` lista todo; cualquiera da de alta | Solo los proveedores de los países visibles, para leer y para escribir | Decisión 3 |
+| Gestor de incidencias | Cualquier sede registra en cualquier sede, también `central` | Solo las sedes de los países visibles; `central`, solo los admins (ver y registrar). El resumen solo cuenta y lista esas sedes | Decisiones 3 y 5, y D1 |
+| Reporte semanal (pipeline) | `GET /reporting/weekly-location-performance` trae todos los locales | Solo los locales de los países visibles | Decisión 3 |
+| Recurso de otro país pedido por su ID | — | 403 `country_not_allowed`: "Estás intentando ver información no correspondiente a tu región" | D2 |
+
+### 1. Un formato de país, y el del directorio intacto
+
+Inventario, locales, reporte semanal y telemetría ya usaban `CO`/`US`. El directorio de proveedores guarda `"Colombia"`/`"USA"` porque lo fija su briefing, y se mantiene: cambiarlo sería otra divergencia, con migración de datos y cambio de la API. Los permisos trabajan con `CO`/`US`, y `app/core/countries.py` traduce los valores del directorio. El gestor de incidencias obtiene el país de cada sede con el catálogo de locales (`locations.code`); `central` no tiene país.
+
+### 2. Qué responde la API
+
+- **Listas sin país pedido:** se limitan a los países visibles. Por eso el filtro de país del backoffice solo aparece a quien ve los dos.
+- **Un país, un local, una sede o un recurso de otro país** (detalle, historial, tarifa, estado, borrado, alta): 403 `country_not_allowed` (D2). Gerentes y usuarios ya saben que el negocio opera en los dos países, así que confirmar que el recurso existe no revela nada. Un ID que no existe sigue siendo 404.
+- **`central` para quien no es admin:** 403 `forbidden`, con "Solo un administrador puede ver o registrar incidencias de central." (D1).
+- **Una cuenta sin local** (anterior a la regla): 403 `country_not_assigned` en las listas que se limitan por país; los locales y el gestor le devuelven listas vacías.
+- **Cachés:** el inventario lleva el país en la clave; los locales y el reporte semanal guardan la respuesta completa y la filtran después de leerla. Ninguna cuenta recibe de la caché datos de otro país.
+- **El resumen del gestor** (`GET /incidents/summary`) sigue incluyendo todos los valores de estado, categoría y origen, pero `by_branch` solo lista las sedes que la cuenta ve: incluir las demás en 0 daría a entender que no tienen incidencias.
+
+### 3. En el backoffice
+
+- **`/cuentas`:** el local es obligatorio al aprobar y para cualquier cuenta activa que no es de admin. A un gerente se le puede marcar "Ver también los datos de…" el otro país, con los mismos permisos de gerente; la lista lo muestra junto al local.
+- **Filtros y formularios:** el filtro de país de las alertas de precio y de proveedores solo aparece a quien ve los dos; el alta de proveedor solo ofrece sus países (y elige el único si solo hay uno); los filtros y el formulario del gestor solo ofrecen sus sedes, y `central` solo a un admin.
+
+### 4. Límites
+
+- **Las cuentas de prueba de la API tienen local:** `auth_headers` y `manager_headers` (en `tests/conftest.py`) son de Medellín Centro, y las pruebas que comprueban el contrato completo de un briefing usan un admin.
+- **El análisis del CSV de incidencias (`/incidencias`), la telemetría, el Talent Pipeline Tracker y `/funciones` no se limitan por país:** el CSV lo sube el usuario, la telemetría ya es solo de admin, y los otros dos no tienen país.
+- **Un cambio de local o de países con la sesión abierta:** la API lo aplica en la petición siguiente; el backoffice ajusta sus filtros cuando vuelve a pedir `GET /auth/me`.
+
+### Verificación
+
+| Criterio | Cumplimiento | Evidencia |
+| --- | --- | --- |
+| Local obligatorio y países extra solo para gerentes | ✅ | `tests/integration/test_account_countries.py`; `tests/auth/test_account_approval.py` (APR-L2); `tests/domains/users/test_set_location.py` |
+| Inventario, locales, proveedores y compras por país, con 403 y sin fugas por la caché | ✅ | `tests/integration/test_country_permissions.py`; `tests/locations/test_locations.py` |
+| Gestor de incidencias y `central` solo admin | ✅ | `tests/integration/test_incident_countries.py` |
+| Reporte semanal por país | ✅ | `tests/reporting/test_reporting_router.py` |
+| El backoffice solo ofrece los países de la cuenta | ✅ | `uis/backoffice/__tests__/auth/countries.test.ts` y `__tests__/cuentas/accounts.test.ts` |
+| Sin regresiones | ✅ | API: `uv run pytest` (1563) y `uvx ruff@0.17.6 check .`; backoffice: Jest (587), `tsc`, ESLint y `npm run build` |

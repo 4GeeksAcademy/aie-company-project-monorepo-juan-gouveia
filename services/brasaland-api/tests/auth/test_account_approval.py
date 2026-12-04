@@ -131,12 +131,15 @@ def test_apr_f2_approving_activates_and_emails_role_location_and_login_link(
     issue_login_token(auth_store, LoginRequest(email=pending_user.email, password=PASSWORD))
 
 
-def test_apr_l2_approving_without_location_says_so(auth_store, email_deps, email_sender, admin_user, pending_user):
-    update(auth_store, email_deps, pending_user.id, admin_user, is_active=True)
+def test_apr_l2_approving_without_location_is_refused(auth_store, email_deps, email_sender, admin_user, pending_user):
+    # PR 10: el país de la cuenta sale de su local, así que aprobar exige asignarlo.
+    with raises_api_error(422, "invalid_request") as error:
+        update(auth_store, email_deps, pending_user.id, admin_user, is_active=True)
 
-    (message,) = email_sender.sent
-    assert "Rol: Usuario" in message.text
-    assert "Local: sin local asignado" in message.text
+    assert error.value.message == "Para aprobar una cuenta, asígnale un local."
+    assert error.value.details == [{"field": "location_id", "message": "Para aprobar una cuenta, asígnale un local."}]
+    assert auth_store.users.get(pending_user.id).pending_approval is True
+    assert email_sender.sent == []
 
 
 def test_apr_l2_editing_a_pending_account_without_activating_it_keeps_it_pending(
@@ -151,7 +154,7 @@ def test_apr_l2_editing_a_pending_account_without_activating_it_keeps_it_pending
 def test_apr_l2_reactivating_a_deactivated_account_sends_no_approval_email(
     auth_store, email_deps, email_sender, admin_user, inactive_user
 ):
-    reactivated = update(auth_store, email_deps, inactive_user.id, admin_user, is_active=True)
+    reactivated = update(auth_store, email_deps, inactive_user.id, admin_user, is_active=True, location_id=1)
 
     assert reactivated.is_active is True
     assert email_sender.sent == []
