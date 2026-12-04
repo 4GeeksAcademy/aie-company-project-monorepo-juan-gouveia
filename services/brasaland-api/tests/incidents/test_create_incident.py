@@ -9,7 +9,7 @@ from tests.incidents.helpers import incident_data
 
 
 def create(repository, **changes):
-    return create_incident(IncidentCreate(**incident_data(**changes)), repository=repository)
+    return create_incident(IncidentCreate(**incident_data(**changes)), visible=None, repository=repository)
 
 
 def rejected_fields(**changes) -> list[tuple]:
@@ -28,7 +28,7 @@ def test_cin_f1_new_incident_starts_open_with_system_fields(repository):
     assert created.id == 1
     assert created.created_at == created.updated_at
     assert (created.title, created.description) == ("Parrilla 2 sin gas", "No enciende.")
-    assert get_incident(created.id, repository=repository) == created
+    assert get_incident(created.id, visible=None, repository=repository) == created
 
 
 # --- Casos límite ---------------------------------------------------------------------------

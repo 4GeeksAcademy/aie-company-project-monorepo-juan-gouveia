@@ -24,12 +24,13 @@ SUPPLIER = {
     "status": "active",
 }
 CSV = {"file": ("incidentes.csv", b"incident_id\n1\n", "text/csv")}
+# En una sede de Colombia, el país de las cuentas de prueba (PR 10).
 INCIDENT = {
     "title": "Freidora sin temperatura",
     "description": "La freidora 2 no pasa de 120 grados.",
     "category": "equipment_failure",
     "origin": "branch",
-    "branch": "miami_doral",
+    "branch": "medellin_centro",
 }
 
 # (método, ruta, argumentos de la petición, códigos esperados con un token válido)

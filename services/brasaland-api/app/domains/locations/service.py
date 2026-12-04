@@ -92,3 +92,12 @@ def location_countries(session: Session) -> dict[int, str]:
     """
     body, _ = list_locations_json(session)
     return {location["id"]: location["country"] for location in json.loads(body)}
+
+
+def branch_countries(session: Session) -> dict[str, str]:
+    """El país de cada sede del gestor de incidencias (`{code: "CO" | "US"}`; el `code` de un local es su sede).
+
+    `central` no está: no es un local y no tiene país (PR 10, solo la ven los admins).
+    """
+    body, _ = list_locations_json(session)
+    return {location["code"]: location["country"] for location in json.loads(body)}

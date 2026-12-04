@@ -10,8 +10,12 @@ Aquí solo hay HTTP: autenticación, validación de parámetros y serialización
 y el disparo vienen de `data/pipelines` (`brasaland_pipelines.repository` y `.trigger`); ninguna lógica del
 pipeline se repite aquí. Se monta en la API (`app.main`) y usa sus convenciones: `ApiError` con el formato
 `{"error": {"code", "message"}}`, sus dependencias de autenticación y su caché en memoria.
+
+Permisos por país (PR 10): las filas de KPIs se limitan a los locales de los países que ve la cuenta. La
+caché guarda la semana completa y se filtra después de leerla, así que nunca entrega locales de otro país.
 """
 
+import json
 from datetime import date
 from uuid import UUID
 
@@ -20,10 +24,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 
 from app.core.cache import TTLCache
+from app.core.countries import COUNTRY_CODES, CountryCode
 from app.core.database import get_db, get_engine
 from app.core.errors import ApiError
 from app.core.logs import console_logger
-from app.domains.auth.dependencies import require_admin, require_manager_or_admin
+from app.domains.auth.dependencies import get_visible_countries, require_admin, require_manager_or_admin
 from app.domains.users.models import User
 from brasaland_pipelines import repository, trigger
 from brasaland_reporting.schemas import (
@@ -64,8 +69,9 @@ def _unavailable(error: DBAPIError, what: str) -> ApiError:
     description=(
         "Reporte Semanal de Costo y Merma por Local: costo de compra, costo de merma, ratio de merma, quiebres de "
         "stock y alertas de subida de precio de cada local en una semana ISO, en la moneda del local. Sin "
-        "`week_start`, la semana calculada más reciente. La respuesta se guarda 5 minutos por semana "
-        f"(`X-Cache: HIT` o `MISS`). {READERS}"
+        "`week_start`, la semana calculada más reciente. Solo los locales de los países que ve la cuenta: todos "
+        "para un admin; para un gerente, los de su país y los que le abrió un admin. La respuesta se guarda "
+        f"5 minutos por semana (`X-Cache: HIT` o `MISS`). {READERS}"
     ),
     responses={
         200: {"headers": {"X-Cache": {"description": "`HIT` si salió de la cache; `MISS` si se leyó de la base"}}},
@@ -80,6 +86,7 @@ def get_weekly_location_performance(
     week_start: date | None = Query(None, description="Lunes de la semana ISO (`YYYY-MM-DD`); por defecto, la más reciente calculada"),
     session: Session = Depends(get_db),
     _reader: User = Depends(require_manager_or_admin),
+    visible: list[CountryCode] = Depends(get_visible_countries),
 ) -> Response:
     if week_start is not None and week_start.weekday() != 0:
         raise ApiError(
@@ -104,6 +111,10 @@ def get_weekly_location_performance(
     except _WeekNotComputed:
         message = f"La semana {week_start} no está calculada." if week_start else "Todavía no hay ninguna semana calculada."
         raise ApiError(404, "week_not_computed", message) from None
+    if not all(code in visible for code in COUNTRY_CODES):
+        report = json.loads(body)
+        report["locations"] = [row for row in report["locations"] if row["country"] in visible]
+        body = json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode()
     return Response(content=body, media_type="application/json", headers={"X-Cache": "HIT" if hit else "MISS"})
 
 

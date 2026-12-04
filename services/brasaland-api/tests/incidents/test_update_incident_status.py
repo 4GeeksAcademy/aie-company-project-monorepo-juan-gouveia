@@ -15,7 +15,7 @@ from tests.incidents.helpers import T0
 
 
 def change(repository, incident_id, status):
-    return update_incident_status(incident_id, StatusUpdate(status=status), repository=repository)
+    return update_incident_status(incident_id, StatusUpdate(status=status), visible=None, repository=repository)
 
 
 # --- Camino feliz ---------------------------------------------------------------------------

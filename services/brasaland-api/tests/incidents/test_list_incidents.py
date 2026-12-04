@@ -19,6 +19,7 @@ def listing(repository, status=None, origin=None, branch=None, category=None, li
         category=category,
         limit=limit,
         offset=offset,
+        visible=None,
         repository=repository,
     )
 

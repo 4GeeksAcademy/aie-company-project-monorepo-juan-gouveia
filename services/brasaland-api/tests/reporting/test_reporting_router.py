@@ -14,7 +14,8 @@ import pandas as pd
 import pytest
 from sqlalchemy import insert, select, text
 
-from app.domains.users.models import Role
+from app.domains.users import service as user_service
+from app.domains.users.models import Role, UserUpdate
 from brasaland_pipelines import repository, trigger
 
 WEEK = date(2026, 11, 16)
@@ -54,8 +55,17 @@ def computed_weeks(inventory_engine):
 
 
 @pytest.fixture
-def manager(make_user):
-    return make_user("felipe@brasaland.com", role=Role.MANAGER)[1]
+def manager(make_user, auth_store):
+    """Gerente de Medellín Centro con Florida abierta: ve los locales de los dos países (PR 10)."""
+    user, headers = make_user("felipe@brasaland.com", role=Role.MANAGER, location_id=1)
+    user_service.update_user(auth_store, user.id, UserUpdate(extra_countries=["US"]))
+    return headers
+
+
+@pytest.fixture
+def co_manager(make_user):
+    """Gerente de Medellín Centro: solo Colombia."""
+    return make_user("lucia@brasaland.com", role=Role.MANAGER, location_id=1)[1]
 
 
 @pytest.fixture
@@ -85,6 +95,21 @@ def test_returns_the_latest_computed_week_with_the_briefing_contract(api, comput
         "currency": "COP",
     }
     assert body["locations"][2]["currency"] == "USD"
+
+
+def test_a_manager_sees_only_the_locations_of_their_countries(api, computed_weeks, co_manager):
+    body = api.get(KPIS_URL, headers=co_manager).json()
+
+    assert [row["location_id"] for row in body["locations"]] == ["medellin_centro", "medellin_envigado"]
+
+
+def test_the_cache_never_serves_another_country(api, computed_weeks, admin, co_manager):
+    assert len(api.get(KPIS_URL, headers=admin[1]).json()["locations"]) == 3
+
+    response = api.get(KPIS_URL, headers=co_manager)
+
+    assert response.headers["X-Cache"] == "HIT"
+    assert {row["country"] for row in response.json()["locations"]} == {"CO"}
 
 
 def test_returns_a_given_week(api, computed_weeks, manager):
