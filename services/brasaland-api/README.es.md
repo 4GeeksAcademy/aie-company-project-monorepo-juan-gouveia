@@ -19,6 +19,7 @@ API central de Brasaland, hecha con FastAPI y organizada por dominios según [`d
 - **TinyDB a Supabase (PR 6, rama `feature/tinydb-to-supabase`):** los proveedores y el gestor de incidencias pasan a Supabase (migración 009, copia con `uv run copy-tinydb`), las entradas del inventario se unen al directorio (`supplier_id`), y hay historial de tarifas y compras consolidadas. Ver [Dominio `suppliers`](#dominio-suppliers) y [Copia desde TinyDB](#copia-desde-tinydb-uv-run-copy-tinydb).
 - **Telemetría (ramas `feature/telemetry-capture` y `feature/telemetry-storage`):** `POST /telemetry/events` valida cada evento de los lotes del backoffice por separado, guarda los válidos en la tabla `telemetry_events` de Supabase con un solo INSERT por lote y responde `{"received", "stored", "rejected"}`. Ver [Receptor de telemetría](#receptor-de-telemetría-post-telemetryevents).
 - **Registro con aprobación y permisos por rol (PR 7b, rama `feature/accounts-approval`):** una cuenta nueva espera a que un admin la apruebe, con correos a los admins y a quien se registró, y las escrituras de proveedores y las compras son de admins y gerentes. Ver [Registro con aprobación](#registro-con-aprobación-pr-7b).
+- **Permisos por país (PR 10, rama `feature/country-permissions`):** el país de una cuenta es el de su local. Un admin ve los dos países; un gerente, el suyo y los que le abra un admin; un usuario, el suyo. Ver [Permisos por país](#permisos-por-país-pr-10).
 - **Rutas protegidas (AUTH-01):** todas las rutas exigen un token válido salvo `POST /auth/login`, `POST /users` (registro), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (las tres de AUTH-03), `GET /health` y `POST /telemetry/events` (receptor de telemetría). Eso incluye las 7 de `incidents` (2 del analizador y 5 del gestor) las 7 de `suppliers`, la de `procurement` y las 9 de `inventory` (las 6 del briefing, `GET /price-alerts` y el `PUT` y el `DELETE` de los mínimos por local), que se protegen al registrar sus routers en `main.py`. Una prueba recorre el esquema OpenAPI y falla si una ruta nueva queda sin proteger por olvido.
 - **Almacenamiento:**
   - El último análisis de incidentes se guarda en memoria y se pierde al reiniciar la API.
@@ -83,24 +84,24 @@ La API **no arranca** si falta `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` o `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov y httpx
-uv run pytest          # las 1502 pruebas
+uv run pytest          # las 1563 pruebas
 uv run pytest --cov    # con cobertura de app/
 ```
 
-El plan de pruebas, las suites, los comandos por suite, la cobertura y los bugs encontrados están en [TESTING.es.md](./TESTING.es.md). Las 1502 pruebas se reparten así:
+El plan de pruebas, las suites, los comandos por suite, la cobertura y los bugs encontrados están en [TESTING.es.md](./TESTING.es.md). Las 1563 pruebas se reparten así:
 
 - **Unitarias de autenticación (166, `tests/auth/`, ticket AUTH-088):** la lógica de los 15 endpoints de `auth`, `users` y `profiles` y de los tokens, sin HTTP: camino feliz, caso límite y modo de fallo de cada uno. Con ellas solas, la cobertura de autenticación es del 88 %.
 - **Unitarias de proveedores e incidencias (106, `tests/suppliers/` y `tests/incidents/`, ticket API-042):** la lógica de los 6 endpoints de proveedores y los 5 del gestor de incidencias, sin HTTP, con los tres niveles de cada uno. Con ellas solas, la cobertura de los dos dominios es del 84 %.
 - **Inventario (143, `tests/inventory/`, Hito 5 y posteriores):** modelos (tablas, FK y SKU único aplicados por la base), schemas con los valores del briefing, los endpoints y el servicio sin HTTP (stock calculado, 400 sin escritura, `user_uuid` del usuario autenticado), la semilla y el recuento de consultas (sin N+1); y, de tareas posteriores, las alertas de precio y el stock y los mínimos por local (PR 5). Con las de integración y las de la conexión SQL, la cobertura del dominio es del 97 %.
-- **Integración HTTP (566, `tests/integration/`, marker `integration`):** el contrato con el backoffice. Cada endpoint de autenticación, de proveedores, de incidencias y de inventario a través de HTTP (login en JSON y en formulario, subida del CSV, códigos de estado, formato de error y cabeceras), y las 13 rutas de `incidents` y `suppliers`, que responden 401 sin token, con un token mal formado, sin firma, caducado o firmado con otra clave. Ninguna ruta queda abierta salvo las públicas declaradas. La guarda de serialización (`test_response_models.py`) exige que toda respuesta JSON sea un modelo con nombre (salvo la exportación CSV), que ninguna respuesta lleve contraseñas, hashes ni tokens de restablecimiento, y que los flujos de auth no devuelvan el email salvo `GET /auth/me` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **Integración HTTP (621, `tests/integration/`, marker `integration`):** el contrato con el backoffice. Cada endpoint de autenticación, de proveedores, de incidencias y de inventario a través de HTTP (login en JSON y en formulario, subida del CSV, códigos de estado, formato de error y cabeceras), y las 13 rutas de `incidents` y `suppliers`, que responden 401 sin token, con un token mal formado, sin firma, caducado o firmado con otra clave. Ninguna ruta queda abierta salvo las públicas declaradas. La guarda de serialización (`test_response_models.py`) exige que toda respuesta JSON sea un modelo con nombre (salvo la exportación CSV), que ninguna respuesta lleve contraseñas, hashes ni tokens de restablecimiento, y que los flujos de auth no devuelvan el email salvo `GET /auth/me` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
 - **`core` (139):** la configuración desde el entorno (la API no arranca sin clave ni sin `DATABASE_URL`), la conexión SQL (sesión por petición y driver psycopg2), el hash de contraseñas y los tokens, el envío de correo, las cabeceras de los errores, las migraciones (RLS y los valores del briefing en la 009), la copia desde TinyDB y las dependencias entre proveedores, inventario y compras.
 - **`incidents` (51, `tests/domains/`):** el servicio del analizador del CSV y el gestor de incidencias (modelo con los valores exactos y repositorio: ciclo de vida, filtros, `/summary` y el seed sin duplicados). Las reglas del CSV también las prueba el script de consola (`scripts/incident-report/`).
 - **`suppliers` (66, `tests/domains/`):** el modelo con los valores del briefing, el seeder y el repositorio (incluida la escritura desde dos procesos).
-- **`users`, `profiles` y `auth` (82, `tests/domains/`):** modelos, repositorios (incluida la escritura desde otro proceso), el servicio de usuarios, `uv run create-admin` y `uv run set-location`.
+- **`users`, `profiles` y `auth` (83, `tests/domains/`):** modelos, repositorios (incluida la escritura desde otro proceso), el servicio de usuarios, `uv run create-admin` y `uv run set-location`.
 - **Telemetría (130, `tests/telemetry/`):** el catálogo de eventos generado desde los esquemas, los modelos, la validación por evento y el guardado del receptor, y el informe técnico (periodo, análisis con Pandas y contrato de la tarea).
-- **Reporte de negocio (23, `tests/reporting/`):** los endpoints de `/reporting` (KPIs semanales, última corrida y disparo manual), con Prefect simulado.
+- **Reporte de negocio (25, `tests/reporting/`):** los endpoints de `/reporting` (KPIs semanales, última corrida y disparo manual), con Prefect simulado.
 - **Cola de tareas (20, `tests/tasks/`):** `TaskQueue` sin HTTP (deduplicación y los estados que el router no alcanza), con Redis y Celery simulados.
-- **Locales (10, `tests/locations/`):** la migración 004 y `GET /api/v1/locations` (las 14 filas, los códigos del gestor de incidencias, la caché y el 503 sin la tabla).
+- **Locales (13, `tests/locations/`):** la migración 004 y `GET /api/v1/locations` (las 14 filas, los códigos del gestor de incidencias, la caché y el 503 sin la tabla).
 
 Cada prueba usa una base TinyDB temporal para la autenticación, un SQLite temporal en lugar de Supabase (con las tablas de la migración 009 y las claves foráneas activadas) y su propia configuración, así que no toca `storage/` ni Supabase, ni depende del `.env`.
 
@@ -489,7 +490,7 @@ Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesi
 
 ### Modelos
 
-- **`User`** guarda solo credenciales: `id` (UUID4), `email` (único, en minúsculas), `hashed_password` (bcrypt), `is_active`, `role`, `location_id`, `pending_approval` y `created_at`. El hash nunca sale en una respuesta.
+- **`User`** guarda solo credenciales: `id` (UUID4), `email` (único, en minúsculas), `hashed_password` (bcrypt), `is_active`, `role`, `location_id`, `pending_approval`, `extra_countries` (PR 10) y `created_at`. El hash nunca sale en una respuesta.
 - **`role`** solo admite `admin`, `manager` o `user`. El registro siempre crea `user`, inactiva y pendiente de aprobación (PR 7b).
 - **`Profile`** guarda el nombre visible y el contacto: `id`, `user_id`, `name`, `phone` y `address`. Se crea con el usuario y se borra con él. Las respuestas solo llevan `name`, `phone` y `address` (`ProfileRead`): `id` es interno y quien llama ya conoce el `user_id` (ver [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
 - **Contraseña:** de 8 caracteres a 72 bytes (límite de bcrypt). Se hashea con libpass (`from passlib.hash import bcrypt`); el texto plano nunca se guarda ni se compara.
@@ -533,6 +534,18 @@ Ninguna ruta que exponga o modifique datos sensibles debe responder sin una sesi
 - **Los correos** (`app/domains/users/emails.py`) salen con `send_safely` después de responder: un fallo del proveedor solo va al log y nunca bloquea el registro, la aprobación ni el rechazo. Sin `RESEND_API_KEY`, no se envía nada.
 - **Un admin no puede dejarse fuera:** no puede desactivar su cuenta, quitarse el rol `admin` ni borrar su cuenta (403 `forbidden`), así siempre queda alguien que administre.
 - **Las cuentas guardadas antes del PR 7b** no tienen el campo y valen como aprobadas. `uv run create-admin` crea cuentas activas.
+
+### Permisos por país (PR 10)
+
+Brasaland opera en Colombia (`CO`) y Florida (`US`). El país de una cuenta es el de su local, así que aprobar exige local, y una cuenta activa que no es de admin no puede quedarse sin él: `PUT /users/{id}` responde 422 `invalid_request` con el campo `location_id` ("Para aprobar una cuenta, asígnale un local." o "Una cuenta que no es de admin necesita un local: su país sale de él."), y `uv run set-location <email> ninguno` también se niega. Desactivar una cuenta sin local sí se puede.
+
+- **Países visibles:** un admin, los dos; un gerente, el de su local más `extra_countries`, que solo pone un admin y solo a un gerente (se vacía si la cuenta deja de ser gerente); un usuario, el de su local. `GET /auth/me` los devuelve en `countries` (y `extra_countries`). Los calcula `get_visible_countries` (`app/domains/auth/dependencies.py`) con el catálogo de locales.
+- **Qué filtra cada dominio:** ingredientes, órdenes y alertas de precio; locales (`GET /locations`); proveedores, su historial de tarifas y sus escrituras; compras; el gestor de incidencias (por sede); y el reporte semanal. Las listas sin país pedido solo traen los países visibles.
+- **Otro país:** un país, local, ingrediente, proveedor, sede o incidencia de otro país responde 403 `country_not_allowed`, "Estás intentando ver información no correspondiente a tu región" (D2). Un ID que no existe sigue siendo 404. `central` es solo de los admins, para ver y para registrar (403 `forbidden`, D1). Una cuenta sin local recibe 403 `country_not_assigned` en las listas filtradas por país.
+- **Cachés:** la del inventario lleva el país en la clave; las de locales y del reporte semanal guardan la respuesta completa y la filtran después de leerla. Ninguna cuenta recibe de una caché datos de otro país.
+- **Formatos:** `CO`/`US` en todo salvo el directorio de proveedores, que mantiene `"Colombia"`/`"USA"` de su briefing; `app/core/countries.py` los traduce. Compras recibe los países por `request.state` (`remember_visible_countries` en `app/main.py`), para que `procurement` no importe `auth`.
+
+Divergencias con cada briefing: [`docs/BRIEFING_DIVERGENCES.md`](../../docs/BRIEFING_DIVERGENCES.md#permisos-por-país-pr-10).
 
 ### Restablecimiento y cambio de contraseña
 

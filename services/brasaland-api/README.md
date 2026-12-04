@@ -19,6 +19,7 @@ Brasaland's central API, built with FastAPI and organized by domain as described
 - **TinyDB to Supabase (PR 6, branch `feature/tinydb-to-supabase`):** suppliers and the incident manager move to Supabase (migration 009, copied with `uv run copy-tinydb`), inventory entries are linked to the directory (`supplier_id`), and there is a rate history and consolidated purchases. See [`suppliers` domain](#suppliers-domain) and [Copy from TinyDB](#copy-from-tinydb-uv-run-copy-tinydb).
 - **Telemetry (branches `feature/telemetry-capture` and `feature/telemetry-storage`):** `POST /telemetry/events` validates each event of the backoffice batches on its own, stores the valid ones in the Supabase `telemetry_events` table with a single INSERT per batch and answers `{"received", "stored", "rejected"}`. See [Telemetry receiver](#telemetry-receiver-post-telemetryevents).
 - **Sign-up with approval and permissions by role (PR 7b, branch `feature/accounts-approval`):** a new account waits until an admin approves it, with emails to the admins and to whoever signed up, and the supplier writes and purchases are for admins and managers. See [Sign-up with approval](#sign-up-with-approval-pr-7b).
+- **Permissions by country (PR 10, branch `feature/country-permissions`):** the country of an account is the one of its location. An admin sees both countries; a manager, theirs and any other an admin opens to them; a user, theirs. See [Permissions by country](#permissions-by-country-pr-10).
 - **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 7 `suppliers` routes, the `procurement` one and the 9 `inventory` routes (the 6 of the briefing, `GET /price-alerts` and the `PUT` and `DELETE` of the minimums per location), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
 - **Storage:**
   - The latest incident analysis is kept in memory and is lost when the API restarts.
@@ -83,24 +84,24 @@ The API **does not start** if `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` or `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov and httpx
-uv run pytest          # all 1502 tests
+uv run pytest          # all 1563 tests
 uv run pytest --cov    # with coverage of app/
 ```
 
-The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1502 tests break down as follows:
+The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1563 tests break down as follows:
 
 - **Authentication unit tests (166, `tests/auth/`, ticket AUTH-088):** the logic of the 15 `auth`, `users` and `profiles` endpoints and of the tokens, without HTTP: happy path, edge case and failure mode for each. On their own, they reach 88% coverage of authentication.
 - **Supplier and incident unit tests (106, `tests/suppliers/` and `tests/incidents/`, ticket API-042):** the logic of the 6 supplier endpoints and the 5 incident manager endpoints, without HTTP, with the three levels for each. On their own, they reach 84% coverage of both domains.
 - **Inventory (143, `tests/inventory/`, Milestone 5 and later):** models (tables, FKs and unique SKU enforced by the database), schemas with the briefing values, the endpoints and the service without HTTP (calculated stock, 400 without writing, `user_uuid` of the authenticated user), the seed and the query count (no N+1); and, from later tasks, the price alerts and the stock and minimums per location (PR 5). Together with the integration and SQL connection tests, the domain reaches 97% coverage.
-- **HTTP integration (566, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **HTTP integration (621, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
 - **`core` (139):** configuration from the environment (the API doesn't start without a key or without `DATABASE_URL`), the SQL connection (per-request session and psycopg2 driver), password hashing and tokens, email sending, error headers, the migrations (RLS and the briefing values in 009), the copy from TinyDB, and the dependencies between suppliers, inventory and procurement.
 - **`incidents` (51, `tests/domains/`):** the CSV analyzer service and the incident manager (model with the exact values, and repository: lifecycle, filters, `/summary` and the seed without duplicates). The console script (`scripts/incident-report/`) also tests the CSV rules.
 - **`suppliers` (66, `tests/domains/`):** the model with the briefing values, the seeder and the repository (including writes from two processes).
-- **`users`, `profiles` and `auth` (82, `tests/domains/`):** models, repositories (including writes from another process), the user service, `uv run create-admin` and `uv run set-location`.
+- **`users`, `profiles` and `auth` (83, `tests/domains/`):** models, repositories (including writes from another process), the user service, `uv run create-admin` and `uv run set-location`.
 - **Telemetry (130, `tests/telemetry/`):** the event catalogue generated from the schemas, the models, the per-event validation and storage of the receiver, and the technical report (period, analysis with Pandas and the task contract).
-- **Business reporting (23, `tests/reporting/`):** the `/reporting` endpoints (weekly KPIs, latest run and manual trigger), with Prefect simulated.
+- **Business reporting (25, `tests/reporting/`):** the `/reporting` endpoints (weekly KPIs, latest run and manual trigger), with Prefect simulated.
 - **Task queue (20, `tests/tasks/`):** `TaskQueue` without HTTP (deduplication and the states the router does not reach), with Redis and Celery simulated.
-- **Locations (10, `tests/locations/`):** migration 004 and `GET /api/v1/locations` (the 14 rows, the incident manager codes, the cache and the 503 without the table).
+- **Locations (13, `tests/locations/`):** migration 004 and `GET /api/v1/locations` (the 14 rows, the incident manager codes, the cache and the 503 without the table).
 
 Each test uses a temporary TinyDB database for authentication, a temporary SQLite database instead of Supabase (with the migration 009 tables and foreign keys enabled) and its own configuration, so it never touches `storage/` or Supabase, nor depends on `.env`.
 
@@ -489,7 +490,7 @@ No route that exposes or changes sensitive data may respond without a valid sess
 
 ### Models
 
-- **`User`** stores credentials only: `id` (UUID4), `email` (unique, lowercase), `hashed_password` (bcrypt), `is_active`, `role`, `location_id`, `pending_approval` and `created_at`. The hash never appears in a response.
+- **`User`** stores credentials only: `id` (UUID4), `email` (unique, lowercase), `hashed_password` (bcrypt), `is_active`, `role`, `location_id`, `pending_approval`, `extra_countries` (PR 10) and `created_at`. The hash never appears in a response.
 - **`role`** only accepts `admin`, `manager` or `user`. Sign-up always creates `user`, inactive and pending approval (PR 7b).
 - **`Profile`** stores the display name and contact details: `id`, `user_id`, `name`, `phone` and `address`. It is created with the user and deleted with them. Responses only carry `name`, `phone` and `address` (`ProfileRead`): `id` is internal and the caller already knows `user_id` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
 - **Password:** from 8 characters to 72 bytes (the bcrypt limit). It is hashed with libpass (`from passlib.hash import bcrypt`); plain text is never stored or compared.
@@ -533,6 +534,18 @@ No route that exposes or changes sensitive data may respond without a valid sess
 - **Emails** (`app/domains/users/emails.py`) go out with `send_safely` after responding: a provider failure only goes to the log and never blocks the sign-up, the approval or the rejection. Without `RESEND_API_KEY`, nothing is sent.
 - **An admin cannot lock themselves out:** they cannot deactivate their own account, remove their own `admin` role or delete their account (403 `forbidden`), so there is always someone who can administer.
 - **Accounts stored before PR 7b** do not have the field and count as approved. `uv run create-admin` creates active accounts.
+
+### Permissions by country (PR 10)
+
+Brasaland operates in Colombia (`CO`) and Florida (`US`). The country of an account is the one of its location, so approving requires a location, and an active account that is not an admin cannot be left without one: `PUT /users/{id}` answers 422 `invalid_request` with the `location_id` field ("Para aprobar una cuenta, asígnale un local." or "Una cuenta que no es de admin necesita un local: su país sale de él."), and `uv run set-location <email> ninguno` refuses too. Deactivating an account without a location is allowed.
+
+- **Visible countries:** an admin, both; a manager, the one of their location plus `extra_countries`, which only an admin sets and only for a manager (it is emptied if the account stops being a manager); a user, the one of their location. `GET /auth/me` returns them in `countries` (and `extra_countries`). `get_visible_countries` (`app/domains/auth/dependencies.py`) computes them from the location catalogue.
+- **What each domain filters:** ingredients, orders and price alerts; locations (`GET /locations`); suppliers, their rate history and their writes; purchases; the incident manager (by branch); and the weekly report. Lists without a requested country only bring the visible countries.
+- **Another country:** a country, location, ingredient, supplier, branch or incident of another country answers 403 `country_not_allowed`, "Estás intentando ver información no correspondiente a tu región" (D2). An ID that does not exist is still 404. `central` is only for admins, to see and to register (403 `forbidden`, D1). An account without a location gets 403 `country_not_assigned` on the lists filtered by country.
+- **Caches:** the inventory one has the country in its key; the location and weekly report ones store the full response and filter it after reading it. No account gets data from another country out of a cache.
+- **Formats:** `CO`/`US` everywhere except the supplier directory, which keeps `"Colombia"`/`"USA"` from its briefing; `app/core/countries.py` translates them. Purchases receive the countries through `request.state` (`remember_visible_countries` in `app/main.py`), so that `procurement` does not import `auth`.
+
+Divergences from each briefing: [`docs/BRIEFING_DIVERGENCES.md`](../../docs/BRIEFING_DIVERGENCES.md#permisos-por-país-pr-10).
 
 ### Password reset and change
 

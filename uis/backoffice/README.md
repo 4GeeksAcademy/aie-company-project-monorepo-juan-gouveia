@@ -37,7 +37,7 @@ npm run telemetry:catalog  # regenerates lib/telemetry/catalog.ts after changing
 
 `npm install` links `@repo/brasa-core` from `packages/brasa-core`, so run it again after a fresh clone.
 
-The Jest tests cover the authentication logic in `lib/auth/` (`__tests__/auth/`, ticket AUTH-088), the `lib/format.ts`, `toUserMessage` and `readJson` utilities (`__tests__/utils/`, ticket FE-019) and the inventory section (`__tests__/inventory/`, ticket BRD-0512): `lib/inventory.ts` calls with a mocked `fetch`, stock levels, form validation and the merged order history. The telemetry service has its own in `__tests__/telemetry/` (queue, sending, envelope, session, validation and catalog). The accounts screen and the role permissions (PR 7b) are tested in `__tests__/cuentas/` (status, filter, order and pending counter), `__tests__/navigation/tools.test.ts` (tools of each role and roles of each route) and `__tests__/auth/permissions.test.ts`. Each folder runs on its own with `npm test -- __tests__/auth`, `__tests__/utils`, `__tests__/inventory` or `__tests__/telemetry`. What each file tests and its coverage are in [`services/brasaland-api/TESTING.md`](../../services/brasaland-api/TESTING.md#backoffice-tests-jest) and in its FE-019 section.
+The Jest tests cover the authentication logic in `lib/auth/` (`__tests__/auth/`, ticket AUTH-088), the `lib/format.ts`, `toUserMessage` and `readJson` utilities (`__tests__/utils/`, ticket FE-019) and the inventory section (`__tests__/inventory/`, ticket BRD-0512): `lib/inventory.ts` calls with a mocked `fetch`, stock levels, form validation and the merged order history. The telemetry service has its own in `__tests__/telemetry/` (queue, sending, envelope, session, validation and catalog). The accounts screen and the role permissions (PR 7b) are tested in `__tests__/cuentas/` (status, filter, order and pending counter), `__tests__/navigation/tools.test.ts` (tools of each role and roles of each route) and `__tests__/auth/permissions.test.ts`, and the permissions by country (PR 10) in `__tests__/auth/countries.test.ts` and `__tests__/cuentas/accounts.test.ts`. Each folder runs on its own with `npm test -- __tests__/auth`, `__tests__/utils`, `__tests__/inventory` or `__tests__/telemetry`. What each file tests and its coverage are in [`services/brasaland-api/TESTING.md`](../../services/brasaland-api/TESTING.md#backoffice-tests-jest) and in its FE-019 section.
 
 ## Session
 
@@ -78,6 +78,16 @@ PR 7b (decisions D4–D6 in `memory-bank/progress.md`). The API applies every ru
 | Function tests, technical telemetry, `/cuentas` | ✅ | — | — |
 
 - **`/proveedores` for `user`:** read-only. No registration button, rate editor, status toggle or purchases (consolidated or per supplier), with a notice that explains it (`canManageSuppliers` in `lib/auth/permissions.ts`).
+
+### Permissions by country (PR 10)
+
+Brasaland operates in Colombia and Florida. The country of an account is the one of its location: an admin sees both; a manager, theirs and the other one if an admin opens it to them; a user, theirs. The API filters every list and answers 403 `country_not_allowed` ("Estás intentando ver información no correspondiente a tu región") to anything from another country; the backoffice stops offering it, using the countries from `GET /auth/me` (`countries`, in `lib/auth/countries.ts`):
+
+- **`/cuentas`:** the location is required to approve and for any active account that is not an admin. A manager can get «Ver también los datos de…» the other country; the list shows it next to the location («+ Estados Unidos»).
+- **Country filters** (price alerts and suppliers): they only appear to whoever sees both countries.
+- **New supplier:** only offers the account's countries, and picks the only one if there is just one.
+- **Incident manager:** the filters and the form only offer the branches of the account's countries; `central`, only to an admin.
+- **Location selectors:** `GET /locations` already returns only the locations of the account's countries.
 
 ## Tools
 

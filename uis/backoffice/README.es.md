@@ -37,7 +37,7 @@ npm run telemetry:catalog  # regenera lib/telemetry/catalog.ts tras cambiar docs
 
 `npm install` enlaza `@repo/brasa-core` desde `packages/brasa-core`, así que hay que ejecutarlo después de clonar el repositorio.
 
-Las pruebas de Jest cubren la lógica de autenticación de `lib/auth/` (`__tests__/auth/`, ticket AUTH-088), las utilidades `lib/format.ts`, `toUserMessage` y `readJson` (`__tests__/utils/`, ticket FE-019) y la sección de inventario (`__tests__/inventory/`, ticket BRD-0512): llamadas de `lib/inventory.ts` con `fetch` simulado, niveles de stock, validación de los formularios y unión del historial. El servicio de telemetría tiene las suyas en `__tests__/telemetry/` (cola, envío, envelope, sesión, validación y catálogo). La pantalla de cuentas y los permisos por rol (PR 7b) se prueban en `__tests__/cuentas/` (estado, filtro, orden y contador de pendientes), `__tests__/navigation/tools.test.ts` (herramientas de cada rol y roles de cada ruta) y `__tests__/auth/permissions.test.ts`. Cada carpeta se ejecuta sola con `npm test -- __tests__/auth`, `__tests__/utils`, `__tests__/inventory` o `__tests__/telemetry`. Qué prueba cada archivo y su cobertura están en [`services/brasaland-api/TESTING.es.md`](../../services/brasaland-api/TESTING.es.md#pruebas-del-backoffice-jest) y en su sección de FE-019.
+Las pruebas de Jest cubren la lógica de autenticación de `lib/auth/` (`__tests__/auth/`, ticket AUTH-088), las utilidades `lib/format.ts`, `toUserMessage` y `readJson` (`__tests__/utils/`, ticket FE-019) y la sección de inventario (`__tests__/inventory/`, ticket BRD-0512): llamadas de `lib/inventory.ts` con `fetch` simulado, niveles de stock, validación de los formularios y unión del historial. El servicio de telemetría tiene las suyas en `__tests__/telemetry/` (cola, envío, envelope, sesión, validación y catálogo). La pantalla de cuentas y los permisos por rol (PR 7b) se prueban en `__tests__/cuentas/` (estado, filtro, orden y contador de pendientes), `__tests__/navigation/tools.test.ts` (herramientas de cada rol y roles de cada ruta) y `__tests__/auth/permissions.test.ts`, y los permisos por país (PR 10), en `__tests__/auth/countries.test.ts` y `__tests__/cuentas/accounts.test.ts`. Cada carpeta se ejecuta sola con `npm test -- __tests__/auth`, `__tests__/utils`, `__tests__/inventory` o `__tests__/telemetry`. Qué prueba cada archivo y su cobertura están en [`services/brasaland-api/TESTING.es.md`](../../services/brasaland-api/TESTING.es.md#pruebas-del-backoffice-jest) y en su sección de FE-019.
 
 ## Sesión
 
@@ -78,6 +78,16 @@ PR 7b (decisiones D4–D6 en `memory-bank/progress.md`). La API aplica todas las
 | Pruebas de funciones, telemetría técnica, `/cuentas` | ✅ | — | — |
 
 - **`/proveedores` para `user`:** solo consulta. Sin botón de alta, editor de tarifa, cambio de estado ni compras (consolidadas o por proveedor), con un aviso que lo explica (`canManageSuppliers` en `lib/auth/permissions.ts`).
+
+### Permisos por país (PR 10)
+
+Brasaland opera en Colombia y Florida. El país de una cuenta es el de su local: un admin ve los dos; un gerente, el suyo y el otro si un admin se lo abre; un usuario, el suyo. La API filtra cada lista y responde 403 `country_not_allowed` ("Estás intentando ver información no correspondiente a tu región") a lo que es de otro país; el backoffice deja de ofrecerlo con los países de `GET /auth/me` (`countries`, en `lib/auth/countries.ts`):
+
+- **`/cuentas`:** el local es obligatorio al aprobar y para cualquier cuenta activa que no es de admin. A un gerente se le puede marcar «Ver también los datos de…» el otro país; la lista lo muestra junto al local («+ Estados Unidos»).
+- **Filtros de país** (alertas de precio y proveedores): solo aparecen a quien ve los dos países.
+- **Alta de proveedor:** solo ofrece los países de la cuenta, y elige el único si solo hay uno.
+- **Gestor de incidencias:** los filtros y el formulario solo ofrecen las sedes de los países de la cuenta; `central`, solo a un admin.
+- **Selectores de local:** `GET /locations` ya devuelve solo los locales de los países de la cuenta.
 
 ## Herramientas
 
