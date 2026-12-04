@@ -4,7 +4,8 @@ Plan de telemetría, sección 14:
 
 1. **Validación por evento.** Cada elemento crudo del lote pasa por `TelemetryEvent.model_validate`
    (el envelope) y después por el catálogo generado desde `event-schemas.json` (tipo conocido,
-   propiedades obligatorias y allowlist). Un evento que falla se rechaza solo; el resto sigue.
+   propiedades obligatorias, allowlist y las reglas de cada propiedad: tipo, `enum`, mínimos y
+   máximos, patrón y longitud). Un evento que falla se rechaza solo; el resto sigue.
 2. **De evento a fila.** `service` sale de `source`; `level`, `value` y `message`, del catálogo; `tags`
    es `properties` más cinco campos del envelope.
 3. **Un solo INSERT por lote.** `INSERT … VALUES (…), (…) ON CONFLICT (id) DO NOTHING`, en una
@@ -19,6 +20,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import cache
 from typing import Any
 
 from pydantic import ValidationError
@@ -103,6 +105,74 @@ def _has_unstorable_value(value: Any) -> bool:
     return False
 
 
+# --- Reglas de cada propiedad (las palabras clave de `generate_catalog.SUPPORTED_KEYWORDS`) ------------
+
+
+def _has_type(value: Any, expected: str) -> bool:
+    # bool es un int en Python, pero en JSON no es un número.
+    if expected in {"integer", "number"} and isinstance(value, bool):
+        return False
+    if expected == "integer":
+        return isinstance(value, int) or (isinstance(value, float) and value.is_integer())
+    if expected == "number":
+        return isinstance(value, int | float)
+    python_types = {"string": str, "boolean": bool, "array": list, "object": dict, "null": type(None)}
+    return isinstance(value, python_types[expected])
+
+
+@cache
+def _compiled(pattern: str) -> re.Pattern[str]:
+    # En Python, `$` también acepta un salto de línea final; `\Z` exige el final del texto, como en JSON Schema.
+    if pattern.endswith("$") and not pattern.endswith("\\$"):
+        pattern = pattern[:-1] + r"\Z"
+    return re.compile(pattern)
+
+
+def check_value(value: Any, rule: dict[str, Any], where: str) -> str | None:
+    """Comprueba un valor contra sus reglas; devuelve el motivo del rechazo, sin el valor, o `None`."""
+    expected = rule.get("type")
+    if expected is not None and not _has_type(value, expected):
+        return f"{where}: se esperaba {expected}"
+    if "enum" in rule and not any(value == option and type(value) is type(option) for option in rule["enum"]):
+        return f"{where}: fuera de los valores permitidos"
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        if "minimum" in rule and value < rule["minimum"]:
+            return f"{where}: menor que {rule['minimum']}"
+        if "exclusiveMinimum" in rule and value <= rule["exclusiveMinimum"]:
+            return f"{where}: debe ser mayor que {rule['exclusiveMinimum']}"
+        if "maximum" in rule and value > rule["maximum"]:
+            return f"{where}: mayor que {rule['maximum']}"
+    if isinstance(value, str):
+        if "minLength" in rule and len(value) < rule["minLength"]:
+            return f"{where}: más corto que {rule['minLength']} caracteres"
+        if "maxLength" in rule and len(value) > rule["maxLength"]:
+            return f"{where}: más largo que {rule['maxLength']} caracteres"
+        if "pattern" in rule and not _compiled(rule["pattern"]).search(value):
+            return f"{where}: no cumple el formato"
+    if isinstance(value, list):
+        if "minItems" in rule and len(value) < rule["minItems"]:
+            return f"{where}: menos de {rule['minItems']} elementos"
+        if "maxItems" in rule and len(value) > rule["maxItems"]:
+            return f"{where}: más de {rule['maxItems']} elementos"
+        for index, item in enumerate(value):
+            if "items" in rule and (reason := check_value(item, rule["items"], f"{where}[{index}]")):
+                return reason
+            if rule.get("uniqueItems") and item in value[:index]:
+                return f"{where}[{index}]: repetido"
+    if isinstance(value, dict):
+        nested = rule.get("properties", {})
+        for key in rule.get("required", ()):
+            if key not in value:
+                return f"{where}.{key}: obligatoria"
+        for key, item in value.items():
+            if key in nested:
+                if reason := check_value(item, nested[key], f"{where}.{_safe_name(key)}"):
+                    return reason
+            elif rule.get("additionalProperties") is False:
+                return f"{where}.{_safe_name(key)}: fuera del allowlist"
+    return None
+
+
 def check_properties(event: TelemetryEvent) -> str | None:
     """Comprueba `properties` contra el catálogo; devuelve el motivo del rechazo o `None` si es válido."""
     entry = TELEMETRY_CATALOG.get(event.event_type)
@@ -116,6 +186,9 @@ def check_properties(event: TelemetryEvent) -> str | None:
             return f"properties.{key}: obligatoria"
     if _has_unstorable_value(event.properties):
         return "properties: valor que no se puede guardar (NaN, infinito o carácter NUL)"
+    for key, value in event.properties.items():
+        if reason := check_value(value, entry.rules[key], f"properties.{key}"):
+            return reason
     return None
 
 
