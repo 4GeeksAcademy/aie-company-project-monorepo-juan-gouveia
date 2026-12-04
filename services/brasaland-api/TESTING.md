@@ -71,6 +71,8 @@ npm run test:coverage                    # the same with coverage (equivalent to
 
 ## Cases by module
 
+> **Later change (PR 7b, 2026-12-04):** sign-up now creates the account inactive and pending approval, so REG-F1 expects a pending `user` instead of an active one. `test_account_approval.py` (18 cases, APR-F1 to APR-L4) covers the email to every active admin (without one-click actions, with the name escaped), the 403 `pending_approval` at login and with an earlier token (a wrong password is still `invalid_credentials`, and a pending account gets no reset link), approving and rejecting with their emails, and that an admin cannot deactivate, demote or delete themselves. In `tests/integration/`, `test_role_permissions.py` checks the supplier and purchases matrix over HTTP: any account reads the directory, a `user` gets 403 and changes nothing, and a manager or an admin can write. In the backoffice, `__tests__/cuentas/` and `__tests__/navigation/tools.test.ts` cover the accounts screen and the tools of each role. The tables below are still those of the AUTH-088 delivery.
+
 ### `test_token.py` — access tokens and session validation
 
 Covers `core/security.py` (create and decode) and `get_current_user`, the dependency used by every protected route.

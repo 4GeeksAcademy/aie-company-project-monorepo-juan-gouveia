@@ -56,7 +56,7 @@ This repository holds the **Brasaland** project. `CONTEXT.md` (and its Spanish v
 | Area | Path | Status |
 | --- | --- | --- |
 | Corporate website | [`uis/website/`](./uis/website/README.md) | Next.js app on port 3000. The Brasa Points sign-up form submission is simulated |
-| Backoffice | [`uis/backoffice/`](./uis/backoffice/README.md) | Next.js app on port 3001: Talent Pipeline Tracker (`/talento`), incident analysis (`/incidencias`), supplier directory (`/proveedores`) and business-function tests (`/funciones`). Every view requires a session except `/login` and `/register` (JWT in an `httpOnly` cookie since PR 7a) |
+| Backoffice | [`uis/backoffice/`](./uis/backoffice/README.md) | Next.js app on port 3001: Talent Pipeline Tracker (`/talento`), incident analysis (`/incidencias`), supplier directory (`/proveedores`) and business-function tests (`/funciones`). Every view requires a session except `/login` and `/register` (JWT in an `httpOnly` cookie since PR 7a). New accounts wait for an admin's approval in `/cuentas`, and each role only sees its tools (PR 7b) |
 | Brasaland API | [`services/brasaland-api/`](./services/brasaland-api/README.md) | FastAPI, organized by domain. It implements `incidents`, `suppliers` and `inventory` on Supabase, plus JWT authentication (`auth`, `users` and `profiles`, in TinyDB) |
 | Incident report script | [`scripts/incident-report/`](./scripts/incident-report/README.md) | Python CLI that validates and summarizes the incidents CSV and exports `data/process/results.csv`. It reuses the API's analysis logic |
 | Shared packages | [`packages/`](./packages/README.md) | `@repo/brasa-core` is transitional (used by `/funciones`); `@repo/shared-types` has no consumers yet |
