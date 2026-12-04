@@ -37,6 +37,8 @@ module.exports = {
     "lib/auth/api-errors.ts",
     // Permisos por rol (PR 7b).
     "lib/auth/permissions.ts",
+    // Permisos por país (PR 10).
+    "lib/auth/countries.ts",
     "lib/tools.ts",
     "lib/api-client.ts",
     "lib/format.ts",

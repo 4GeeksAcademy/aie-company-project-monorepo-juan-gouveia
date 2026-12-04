@@ -1,11 +1,17 @@
 // Pantalla /cuentas (PR 7b, D5): estado, filtro, orden y textos de lib/cuentas/accounts.ts, y las rutas del
 // intermediario de lib/cuentas/api.ts. `fetch` está simulado: no hay red.
 import {
+  accountFormError,
   accountStatus,
   accountsSummary,
+  APPROVAL_NEEDS_LOCATION,
   countPending,
   displayName,
+  extraCountriesFor,
+  extraCountriesLabel,
   filterAccounts,
+  LOCATION_REQUIRED,
+  otherCountryLabel,
   parseFilter,
   pendingBadge,
   pendingLabel,
@@ -28,6 +34,7 @@ function account(changes: Partial<Account>): Account {
     role: "user",
     location_id: null,
     pending_approval: false,
+    extra_countries: [],
     created_at: "2026-12-01T10:00:00Z",
     name: null,
     ...changes,
@@ -115,5 +122,50 @@ describe("lib/cuentas/api", () => {
 
     await deleteAccount("p");
     expect([lastCall()[0], lastCall()[1].method]).toEqual(["/api/users/p", "DELETE"]);
+  });
+});
+
+// Permisos por país (PR 10): el local fija el país de la cuenta, y un admin puede abrir el otro a un gerente.
+describe("accountFormError", () => {
+  it("no deja aprobar sin local, salvo a un admin", () => {
+    expect(accountFormError("user", null, { approving: true, active: false })).toBe(APPROVAL_NEEDS_LOCATION);
+    expect(accountFormError("manager", null, { approving: true, active: false })).toBe(APPROVAL_NEEDS_LOCATION);
+    expect(accountFormError("admin", null, { approving: true, active: false })).toBeNull();
+    expect(accountFormError("user", 3, { approving: true, active: false })).toBeNull();
+  });
+
+  it("no deja una cuenta activa que no es de admin sin local", () => {
+    expect(accountFormError("manager", null, { approving: false, active: true })).toBe(LOCATION_REQUIRED);
+    expect(accountFormError("admin", null, { approving: false, active: true })).toBeNull();
+  });
+
+  it("deja editar sin local una cuenta desactivada", () => {
+    expect(accountFormError("user", null, { approving: false, active: false })).toBeNull();
+  });
+});
+
+describe("extraCountriesFor", () => {
+  it("abre el otro país solo a un gerente con local y la opción marcada", () => {
+    expect(extraCountriesFor("manager", "CO", true)).toEqual(["US"]);
+    expect(extraCountriesFor("manager", "US", true)).toEqual(["CO"]);
+    expect(extraCountriesFor("manager", "CO", false)).toEqual([]);
+    expect(extraCountriesFor("manager", undefined, true)).toEqual([]);
+  });
+
+  it("a un usuario o a un admin, nunca", () => {
+    expect(extraCountriesFor("user", "CO", true)).toEqual([]);
+    expect(extraCountriesFor("admin", "CO", true)).toEqual([]);
+  });
+});
+
+describe("textos de los países", () => {
+  it("nombra el otro país", () => {
+    expect(otherCountryLabel("CO")).toBe("Ver también los datos de Estados Unidos");
+    expect(otherCountryLabel("US")).toBe("Ver también los datos de Colombia");
+  });
+
+  it("marca en la lista los países abiertos", () => {
+    expect(extraCountriesLabel(account({ role: "manager", extra_countries: ["US"] }))).toBe("+ Estados Unidos");
+    expect(extraCountriesLabel(account({}))).toBeNull();
   });
 });

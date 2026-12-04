@@ -1,5 +1,9 @@
+"use client";
+
 import Button from "@/components/Button";
 import LabeledSelect from "@/components/LabeledSelect";
+import { useSession } from "@/hooks/useSession";
+import { branchOptionsFor } from "@/lib/auth/countries";
 import { BRANCH_LABELS, ORIGIN_OPTIONS, STATUS_OPTIONS } from "@/lib/gestor-incidencias/labels";
 import type { IncidentFilters as Filters } from "@/types/incident-manager";
 
@@ -10,8 +14,10 @@ interface IncidentFiltersProps {
   hasFilters: boolean;
 }
 
-// Filtros del listado por status, origin y branch (los que pide la consigna).
+// Filtros del listado por status, origin y branch (los que pide la consigna). Solo las sedes que ve la
+// cuenta (PR 10): central, solo un admin.
 export default function IncidentFilters({ filters, onChange, onClear, hasFilters }: IncidentFiltersProps) {
+  const { user } = useSession();
   return (
     <div className="flex flex-wrap items-end gap-3">
       <LabeledSelect
@@ -31,7 +37,7 @@ export default function IncidentFilters({ filters, onChange, onClear, hasFilters
       <LabeledSelect
         label="Sede (branch)"
         value={filters.branch}
-        options={BRANCH_LABELS}
+        options={branchOptionsFor(BRANCH_LABELS, user)}
         placeholder="Todas"
         onChange={(value) => onChange("branch", value)}
       />

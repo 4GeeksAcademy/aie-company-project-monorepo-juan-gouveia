@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useFormTelemetry } from "@/hooks/useFormTelemetry";
+import { useSession } from "@/hooks/useSession";
+import { supplierCountryOptionsFor } from "@/lib/auth/countries";
 import Button from "@/components/Button";
 import FormField from "@/components/FormField";
 import LabeledSelect from "@/components/LabeledSelect";
@@ -53,7 +55,14 @@ function fieldLabel(field: string): string | null {
 }
 
 export default function SupplierFormModal({ onClose, onCreated }: SupplierFormModalProps) {
-  const [form, setForm] = useState<SupplierFormValues>(EMPTY_FORM);
+  // Solo los países que ve la cuenta (PR 10); si es uno, ya va elegido.
+  const { user } = useSession();
+  const countryOptions = supplierCountryOptionsFor(COUNTRY_OPTIONS, user);
+  const countries = Object.keys(countryOptions) as SupplierFormValues["country"][];
+  const [form, setForm] = useState<SupplierFormValues>(() => ({
+    ...EMPTY_FORM,
+    country: countries.length === 1 ? countries[0] : "",
+  }));
   // Los errores de cada campo se muestran tras el primer intento de envío.
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -131,7 +140,7 @@ export default function SupplierFormModal({ onClose, onCreated }: SupplierFormMo
           <LabeledSelect
             label="País (country) *"
             value={form.country}
-            options={COUNTRY_OPTIONS}
+            options={countryOptions}
             placeholder="Elige un país"
             onChange={(value) => setField("country", value)}
             disabled={submitting}
