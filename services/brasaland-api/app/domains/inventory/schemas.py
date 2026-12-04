@@ -319,11 +319,14 @@ class OrderFilters(BaseModel):
     # Texto buscado en el nombre o el SKU del ingrediente, sin distinguir mayúsculas ni tildes.
     q: str | None = None
     ingredient_id: int | None = None
+    # País del ingrediente (PR 10): lo fija el router con los países que ve la cuenta; None, todos.
+    country: Country | None = None
 
     def cache_key(self) -> str:
-        """Una clave distinta por combinación; `q` sin mayúsculas ni tildes, porque la búsqueda no las distingue."""
+        """Una clave distinta por combinación; `q` sin mayúsculas ni tildes, porque la búsqueda no las distingue.
+        Lleva el país: una cuenta de un país nunca recibe de la caché las órdenes del otro."""
         q = fold_text(self.q) if self.q else ""
-        return f"type={self.type or ''}&ingredient_id={self.ingredient_id or ''}&q={q}"
+        return f"country={self.country or ''}&type={self.type or ''}&ingredient_id={self.ingredient_id or ''}&q={q}"
 
 
 class SupplierSpend(BaseModel):

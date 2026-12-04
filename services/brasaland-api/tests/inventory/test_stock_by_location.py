@@ -19,7 +19,7 @@ from app.domains.inventory.router import get_product
 from app.domains.inventory.schemas import Country, IngredientExitCreated, MinSource
 from app.domains.inventory.service import list_ingredients
 from app.domains.inventory.thresholds import UNIT_MINIMUMS, StockThreshold
-from tests.helpers import raises_api_error
+from tests.helpers import ALL_COUNTRIES, raises_api_error
 from tests.inventory.helpers import USER_UUID
 
 CENTRO = 1  # Medellín Centro (CO)
@@ -56,7 +56,7 @@ def test_an_exit_cannot_use_the_stock_of_another_location(add_ingredient, add_en
         "Stock insuficiente para el ingrediente 'Falda de ternera' en Medellín Laureles. Disponible: 0, solicitado: 3."
     )
     assert exits(session) == 0
-    assert get_product(1, session=session).current_stock == 50.0
+    assert get_product(1, visible=ALL_COUNTRIES, session=session).current_stock == 50.0
 
 
 def test_each_location_consumes_its_own_stock(add_ingredient, add_entry, add_exit, session):
@@ -68,7 +68,7 @@ def test_each_location_consumes_its_own_stock(add_ingredient, add_entry, add_exi
     with raises_api_error(400, "insufficient_stock"):
         add_exit(quantity=0.5, location_id=LAURELES)
 
-    assert stocks(get_product(1, session=session)) == [(CENTRO, 50.0), (LAURELES, 0.0)]
+    assert stocks(get_product(1, visible=ALL_COUNTRIES, session=session)) == [(CENTRO, 50.0), (LAURELES, 0.0)]
 
 
 # --- Lecturas ---------------------------------------------------------------------------------
@@ -118,15 +118,15 @@ def test_one_product_at_a_location(add_ingredient, add_entry, session):
     add_ingredient()
     add_entry(quantity=12.0, location_id=CENTRO)
 
-    assert stocks(get_product(1, location_id=CENTRO, session=session)) == [(CENTRO, 12.0)]
-    assert stocks(get_product(1, location_id=LAURELES, session=session)) == [(LAURELES, 0.0)]
+    assert stocks(get_product(1, location_id=CENTRO, visible=ALL_COUNTRIES, session=session)) == [(CENTRO, 12.0)]
+    assert stocks(get_product(1, location_id=LAURELES, visible=ALL_COUNTRIES, session=session)) == [(LAURELES, 0.0)]
 
 
 def test_a_location_of_another_country_or_unknown_is_422(add_ingredient, session):
     add_ingredient()
 
     with raises_api_error(422, "location_country_mismatch"):
-        get_product(1, location_id=DORAL, session=session)
+        get_product(1, location_id=DORAL, visible=ALL_COUNTRIES, session=session)
     with raises_api_error(422, "unknown_location"):
         list_ingredients(session, location_id=99)
 
@@ -144,7 +144,7 @@ def test_negative_stock_from_the_global_rule_is_shown_as_it_is(add_ingredient, a
     )
     session.commit()
 
-    product = get_product(1, session=session)
+    product = get_product(1, visible=ALL_COUNTRIES, session=session)
     assert product.current_stock == 45.0
     assert stocks(product) == [(CENTRO, 50.0), (LAURELES, -5.0)]
 
@@ -156,7 +156,7 @@ def test_negative_stock_from_the_global_rule_is_shown_as_it_is(add_ingredient, a
 def test_without_configuration_the_minimum_is_the_one_of_the_unit(add_ingredient, session, unit, category, expected):
     add_ingredient(unit=unit, category=category)
 
-    location = get_product(1, location_id=CENTRO, session=session).stock_by_location[0]
+    location = get_product(1, location_id=CENTRO, visible=ALL_COUNTRIES, session=session).stock_by_location[0]
 
     assert (location.min_quantity, location.min_source) == (expected, MinSource.UNIT)
     assert UNIT_MINIMUMS[unit] == expected
@@ -168,7 +168,7 @@ def test_a_configured_minimum_applies_only_to_its_location(add_ingredient, add_e
     add_entry(quantity=50.0, location_id=LAURELES)
     configure(session, ingredient_id=1, location_id=CENTRO, min_quantity=60.0)
 
-    by_location = {item.location_id: item for item in get_product(1, session=session).stock_by_location}
+    by_location = {item.location_id: item for item in get_product(1, visible=ALL_COUNTRIES, session=session).stock_by_location}
 
     assert (by_location[CENTRO].min_quantity, by_location[CENTRO].min_source) == (60.0, MinSource.CONFIGURED)
     assert (by_location[LAURELES].min_quantity, by_location[LAURELES].min_source) == (40.0, MinSource.UNIT)

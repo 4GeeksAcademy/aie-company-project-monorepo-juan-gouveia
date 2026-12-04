@@ -10,6 +10,7 @@ from sqlalchemy import event
 from app.domains.inventory.router import get_product
 from app.domains.inventory.schemas import OrderFilters
 from app.domains.inventory.service import count_orders, list_ingredients, list_orders
+from tests.helpers import ALL_COUNTRIES
 
 
 @pytest.fixture
@@ -85,4 +86,4 @@ def test_a_filtered_page_is_still_one_query(populate, session, query_counter, si
 def test_single_product_is_a_single_query(populate, session, query_counter):
     populate(3)
 
-    assert query_counter(lambda: get_product(2, session=session)) == 3
+    assert query_counter(lambda: get_product(2, visible=ALL_COUNTRIES, session=session)) == 3

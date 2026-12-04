@@ -146,9 +146,9 @@ def test_an_admin_records_orders_in_any_location_even_without_one(api, admin_hea
     assert entry.status_code == 201
 
 
-def test_reading_the_inventory_needs_no_location(api, make_user, beef):
-    # Las lecturas siguen abiertas a cualquier cuenta autenticada; solo se restringen las escrituras.
-    _, headers = make_user("nueva@brasaland.com")
+def test_reading_the_inventory_is_not_limited_to_the_own_location(api, make_user, beef):
+    # Las lecturas no se limitan al local de la cuenta, solo a su país (PR 10); las escrituras, al local.
+    _, headers = make_user("nueva@brasaland.com", location_id=CENTRO)
 
     assert api.get(f"{INVENTORY}/products", params={"location_id": LAURELES}, headers=headers).status_code == 200
     assert api.get(f"{INVENTORY}/orders", headers=headers).status_code == 200

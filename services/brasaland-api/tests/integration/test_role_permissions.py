@@ -8,12 +8,13 @@ import pytest
 
 from app.domains.users.models import Role
 
+# De Colombia, el país de las cuentas de prueba (Medellín Centro; PR 10).
 SUPPLIER = {
     "name": "Proveedor de Prueba",
-    "country": "USA",
+    "country": "Colombia",
     "categories": ["lacteos"],
-    "rate_per_unit": 3.2,
-    "currency": "USD",
+    "rate_per_unit": 3200.0,
+    "currency": "COP",
     "status": "active",
 }
 
@@ -57,7 +58,8 @@ def test_role_user_is_forbidden_and_changes_nothing(api, auth_headers, manager_h
 @pytest.mark.parametrize("role", [Role.MANAGER, Role.ADMIN])
 @pytest.mark.parametrize(("method", "path", "kwargs"), MANAGER_ONLY, ids=ids(MANAGER_ONLY))
 def test_managers_and_admins_are_allowed(api, make_user, role, method, path, kwargs):
-    _, headers = make_user(f"{role}@brasaland.com", role=role)
+    # En Medellín Centro: los proveedores de las rutas son de Colombia (PR 10).
+    _, headers = make_user(f"{role}@brasaland.com", role=role, location_id=1)
 
     response = getattr(api, method)(path, headers=headers, **kwargs)
 

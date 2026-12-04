@@ -10,6 +10,7 @@ from sqlmodel import Session
 from app.domains.inventory.router import create_inbound_order, create_outbound_order, create_product
 from app.domains.inventory.schemas import IngredientCreate, IngredientEntryCreate, IngredientExitCreate
 from app.domains.users.models import Role
+from tests.helpers import ALL_COUNTRIES
 from tests.inventory.helpers import entry_data, exit_data, ingredient_data
 
 
@@ -31,7 +32,7 @@ def user(make_user):
 @pytest.fixture
 def add_ingredient(session):
     def add(**changes):
-        return create_product(IngredientCreate(**ingredient_data(**changes)), session=session)
+        return create_product(IngredientCreate(**ingredient_data(**changes)), visible=ALL_COUNTRIES, session=session)
 
     return add
 

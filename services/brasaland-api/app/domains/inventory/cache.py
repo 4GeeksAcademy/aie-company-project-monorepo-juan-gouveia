@@ -8,9 +8,10 @@
 
 Se guarda el JSON ya serializado, no los modelos: un acierto solo envía bytes.
 
-Las dos respuestas son iguales para cualquier usuario autenticado (ninguna se filtra por usuario; el
-backoffice marca las órdenes propias en el navegador), así que la clave no lleva el usuario. Si un
-día se filtraran por usuario, la clave tendría que incluirlo.
+Las dos respuestas no dependen del usuario (el backoffice marca las órdenes propias en el navegador),
+así que la clave no lo lleva. Sí dependen de los países que ve la cuenta (PR 10): el router fija el país
+antes de pedir la caché, y la clave lo incluye (`products_key` y `OrderFilters.cache_key`), así que una
+cuenta nunca recibe de la caché datos del otro país.
 
 Invalidación: cualquier escritura del inventario cambia el stock o el historial, así que
 `service.py` llama a `invalidate_inventory()` justo después de cada `commit`. El TTL cubre lo que

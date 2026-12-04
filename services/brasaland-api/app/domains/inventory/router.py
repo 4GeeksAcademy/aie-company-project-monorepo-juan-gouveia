@@ -17,6 +17,12 @@ en OpenAPI.
 `GET /orders` acepta filtros (`type`, `q`, `ingredient_id`) y paginación opcional (`limit`, `offset`):
 sin `limit` devuelve todas las órdenes, como pide el briefing. El total filtrado va siempre en la
 cabecera `X-Total-Count`.
+
+**Permisos por país (PR 10).** Las lecturas se limitan a los países que ve la cuenta
+(`get_visible_countries`): un ingrediente, un local o un país pedidos de otro país responden 403
+`country_not_allowed`, y las listas sin país se limitan al de la cuenta. El país va en la clave de las dos
+cachés, así que una cuenta nunca recibe de la caché datos del otro país. Las órdenes y los mínimos ya se
+limitan al local de la cuenta (PR 5), que es de su país.
 """
 
 from typing import Annotated
@@ -25,8 +31,9 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 from pydantic import TypeAdapter
 from sqlmodel import Session
 
+from app.core.countries import CountryCode, ensure_country_visible, scope_country
 from app.core.database import get_db
-from app.domains.auth.dependencies import get_current_user, require_manager_or_admin
+from app.domains.auth.dependencies import get_current_user, get_visible_countries, require_manager_or_admin
 from app.domains.inventory import price_alerts, service
 from app.domains.inventory.cache import orders_cache, orders_key, products_cache, products_key
 from app.domains.inventory.models import NAME_MAX_LENGTH
@@ -95,6 +102,12 @@ MINIMUM_FORBIDDEN = {
     }
 }
 MinimumLocation = Annotated[int, Path(ge=MIN_LOCATION_ID, le=MAX_LOCATION_ID, description="Local (1–14)")]
+COUNTRY = {
+    403: {
+        "description": "El país, el local o el ingrediente es de un país que la cuenta no ve (`country_not_allowed`), "
+        "o la cuenta no tiene local y por tanto país (`country_not_assigned`)"
+    }
+}
 CACHED = {"X-Cache": {"description": "`HIT` si la respuesta salió de la caché; `MISS` si se consultó la base"}}
 TOTAL_COUNT = {
     "X-Total-Count": {
@@ -112,14 +125,28 @@ def cached_json(body: bytes, hit: bool) -> Response:
     return Response(content=body, media_type="application/json", headers={"X-Cache": "HIT" if hit else "MISS"})
 
 
+def scoped_country(requested: Country | None, visible: list[CountryCode]) -> Country | None:
+    """El país al que se limita la lectura (ver `scope_country`), como el enum del inventario."""
+    country = scope_country(requested.value if requested is not None else None, visible)
+    return Country(country) if country is not None else None
+
+
+def ensure_location_visible(session: Session, location_id: int | None, visible: list[CountryCode]) -> None:
+    """403 `country_not_allowed` si el local es de un país que la cuenta no ve (422 `unknown_location` si no
+    está en el catálogo)."""
+    if location_id is not None:
+        ensure_country_visible(service.location_country(session, location_id), visible)
+
+
 @router.get(
     "/products",
     response_model=list[IngredientRead],
-    responses={**STOCK_LOCATION, 200: {"description": "Ingredientes con su stock", "headers": CACHED}},
+    responses={**COUNTRY, **STOCK_LOCATION, 200: {"description": "Ingredientes con su stock", "headers": CACHED}},
 )
 def list_products(
     country: Annotated[Country | None, Query(description='Filtra por mercado: "CO" o "US"')] = None,
     location_id: LocationQuery = None,
+    visible: list[CountryCode] = Depends(get_visible_countries),
     session: Session = Depends(get_db),
 ) -> Response:
     """Lista los ingredientes con su `current_stock` calculado (entradas − salidas de todos los locales)
@@ -127,8 +154,12 @@ def list_products(
 
     Con `location_id`, solo los ingredientes del país de ese local, con su stock allí.
 
+    Sin `country`, solo los de los países que ve la cuenta (PR 10).
+
     Caché de 60 s por filtro de país y local; cualquier escritura del inventario la limpia.
     """
+    country = scoped_country(country, visible)
+    ensure_location_visible(session, location_id, visible)
     body, hit = products_cache.get_or_load(
         products_key(country, location_id),
         lambda: INGREDIENT_LIST.dump_json(service.list_ingredients(session, country, location_id)),
@@ -140,19 +171,37 @@ def list_products(
     "/products",
     response_model=IngredientRead,
     status_code=status.HTTP_201_CREATED,
-    responses={409: {"description": "Ya existe un ingrediente con ese SKU (`duplicate_sku`)"}, **INVALID},
+    responses={
+        403: {"description": "El ingrediente es de un país que la cuenta no ve (`country_not_allowed`)"},
+        409: {"description": "Ya existe un ingrediente con ese SKU (`duplicate_sku`)"},
+        **INVALID,
+    },
 )
-def create_product(data: IngredientCreate, session: Session = Depends(get_db)) -> IngredientRead:
-    """Crea un ingrediente. Nace con `current_stock` 0; solo las entradas lo aumentan."""
+def create_product(
+    data: IngredientCreate,
+    visible: list[CountryCode] = Depends(get_visible_countries),
+    session: Session = Depends(get_db),
+) -> IngredientRead:
+    """Crea un ingrediente. Nace con `current_stock` 0; solo las entradas lo aumentan. Solo de un país que la
+    cuenta ve (PR 10)."""
+    ensure_country_visible(data.country.value, visible)
     return service.create_ingredient(session, data)
 
 
-@router.get("/products/{ingredient_id}", response_model=IngredientRead, responses={**NOT_FOUND, **STOCK_LOCATION})
+@router.get(
+    "/products/{ingredient_id}", response_model=IngredientRead, responses={**COUNTRY, **NOT_FOUND, **STOCK_LOCATION}
+)
 def get_product(
-    ingredient_id: int, location_id: LocationQuery = None, session: Session = Depends(get_db)
+    ingredient_id: int,
+    location_id: LocationQuery = None,
+    visible: list[CountryCode] = Depends(get_visible_countries),
+    session: Session = Depends(get_db),
 ) -> IngredientRead:
-    """Un ingrediente con su stock actual (total y por local). Con `location_id`, el de ese local."""
-    return service.get_ingredient(session, ingredient_id, location_id)
+    """Un ingrediente con su stock actual (total y por local). Con `location_id`, el de ese local.
+
+    Un ingrediente de un país que la cuenta no ve responde 403 `country_not_allowed` (PR 10, D2).
+    """
+    return service.get_ingredient(session, ingredient_id, location_id, countries=visible)
 
 
 @router.post(
@@ -247,7 +296,10 @@ def reset_minimum(
     "/price-alerts",
     response_model=list[PriceAlertRead],
     responses={
-        403: {"description": "Solo administradores y gerentes (`forbidden`)"},
+        403: {
+            "description": "Solo administradores y gerentes (`forbidden`); el país pedido no lo ve la cuenta "
+            "(`country_not_allowed`)"
+        },
         **INVALID,
     },
 )
@@ -261,13 +313,16 @@ def list_price_alerts(
         PriceAlertDirection, Query(description='"up" (subidas, como el reporte semanal), "down" o "all"')
     ] = PriceAlertDirection.UP,
     _reader: User = Depends(require_manager_or_admin),
+    visible: list[CountryCode] = Depends(get_visible_countries),
     session: Session = Depends(get_db),
 ) -> list[PriceAlertRead]:
     """Alertas de precio (`ingredient_price_variance_detected`) de los últimos días, de la más reciente a
     la más antigua, con el nombre del producto y del proveedor.
 
-    Son los mismos eventos que cuenta el KPI de alertas del reporte semanal. Sin caché.
+    Son los mismos eventos que cuenta el KPI de alertas del reporte semanal. Sin caché. Sin `country`, solo
+    las de los países que ve la cuenta (PR 10).
     """
+    country = scoped_country(country, visible)
     return price_alerts.list_price_alerts(
         session, environment=environment, days=days, country=country, direction=direction
     )
@@ -276,7 +331,11 @@ def list_price_alerts(
 @router.get(
     "/orders",
     response_model=OrdersRead,
-    responses={200: {"description": "Entradas y salidas", "headers": {**CACHED, **TOTAL_COUNT}}, **INVALID},
+    responses={
+        200: {"description": "Entradas y salidas", "headers": {**CACHED, **TOTAL_COUNT}},
+        403: {"description": "La cuenta no tiene local y por tanto país (`country_not_assigned`)"},
+        **INVALID,
+    },
 )
 def list_orders(
     type: Annotated[OrderType | None, Query(description='Solo "inbound" (entradas) o "outbound" (salidas)')] = None,
@@ -287,6 +346,7 @@ def list_orders(
     ingredient_id: Annotated[int | None, Query(ge=1, description="Solo las órdenes de este ingrediente")] = None,
     limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE, description="Máximo de órdenes; sin él, todas")] = None,
     offset: Annotated[int, Query(ge=0, description="Órdenes que se saltan antes de la página")] = 0,
+    visible: list[CountryCode] = Depends(get_visible_countries),
     session: Session = Depends(get_db),
 ) -> Response:
     """Lista las entradas y salidas con los datos de su ingrediente y su `user_uuid`, de la más reciente
@@ -296,9 +356,16 @@ def list_orders(
     salidas juntas: cada lista lleva su parte. La cabecera `X-Total-Count` lleva siempre el total de
     órdenes que cumplen los filtros.
 
-    Caché de 5 minutos por combinación de parámetros; cualquier escritura del inventario la limpia.
+    Solo las órdenes de ingredientes de los países que ve la cuenta (PR 10).
+
+    Caché de 5 minutos por combinación de parámetros y país; cualquier escritura del inventario la limpia.
     """
-    filters = OrderFilters(type=type, q=(q or "").strip() or None, ingredient_id=ingredient_id)
+    filters = OrderFilters(
+        type=type,
+        q=(q or "").strip() or None,
+        ingredient_id=ingredient_id,
+        country=scoped_country(None, visible),
+    )
 
     def load() -> tuple[bytes, int]:
         orders = service.list_orders(session, filters, limit=limit, offset=offset)

@@ -7,12 +7,12 @@ from pydantic import ValidationError
 
 from app.domains.suppliers.models import SupplierCreate
 from app.domains.suppliers.router import create_supplier, get_supplier
-from tests.helpers import raises_api_error
+from tests.helpers import ALL_COUNTRIES, raises_api_error
 from tests.suppliers.helpers import RECORDER, supplier_data
 
 
 def create(repository, **changes):
-    return create_supplier(SupplierCreate(**supplier_data(**changes)), repository=repository, recorded_by=RECORDER)
+    return create_supplier(SupplierCreate(**supplier_data(**changes)), visible=ALL_COUNTRIES, repository=repository, recorded_by=RECORDER)
 
 
 def rejected_fields(**changes) -> list[tuple]:
@@ -30,7 +30,7 @@ def test_csu_f1_valid_supplier_is_stored_with_id_and_timestamp(repository, clock
     assert created.id == 1
     assert created.updated_at == clock.now
     assert (created.name, created.notes) == ("Carnes del Valle", "Entrega martes")
-    assert get_supplier(created.id, repository=repository) == created
+    assert get_supplier(created.id, visible=ALL_COUNTRIES, repository=repository) == created
 
 
 # --- Casos límite ---------------------------------------------------------------------------

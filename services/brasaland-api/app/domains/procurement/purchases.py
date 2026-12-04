@@ -19,6 +19,7 @@ nombres del directorio, de `suppliers.service.supplier_names`.
 """
 
 from collections import defaultdict
+from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 
@@ -75,11 +76,20 @@ def period(start: date | None, end: date | None, today: date | None = None) -> t
     return start, end
 
 
-def purchases(session: Session, start: date, end: date, supplier_id: int | None = None) -> PurchasesSummary:
-    """El resumen del período: las entradas agrupadas por `inventory`, con el nombre del directorio."""
+def purchases(
+    session: Session,
+    start: date,
+    end: date,
+    supplier_id: int | None = None,
+    countries: Collection[str] | None = None,
+) -> PurchasesSummary:
+    """El resumen del período: las entradas agrupadas por `inventory`, con el nombre del directorio.
+
+    Con `countries`, solo las entradas de ingredientes de esos países (PR 10).
+    """
     since = datetime.combine(start, time.min, tzinfo=UTC)
     until = datetime.combine(end + timedelta(days=1), time.min, tzinfo=UTC)
-    rows = spend_by_supplier(session, since, until, supplier_id)
+    rows = spend_by_supplier(session, since, until, supplier_id, countries=countries)
     names = supplier_names(session, (row.supplier_id for row in rows if row.supplier_id is not None))
 
     # Una entrada unida a un proveedor puede llevar su nombre con otras mayúsculas: se juntan por ID.

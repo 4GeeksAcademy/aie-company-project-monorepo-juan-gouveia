@@ -27,10 +27,12 @@
 Las funciones devuelven schemas de `schemas.py`, nunca objetos ORM.
 """
 
+from collections.abc import Collection
 from datetime import datetime
 
 from sqlmodel import Float, Integer, Session, String, cast, col, func, literal, null, or_, select, union_all
 
+from app.core.countries import ensure_country_visible
 from app.core.errors import ApiError
 from app.domains.inventory.cache import invalidate_inventory
 from app.domains.inventory.models import Ingredient, IngredientEntry, IngredientExit
@@ -214,17 +216,30 @@ def list_ingredients(
     return [_to_ingredient_read(ingredient, stock, stocks, minimums, location_id) for ingredient, stock in rows]
 
 
-def get_ingredient(session: Session, ingredient_id: int, location_id: int | None = None) -> IngredientRead:
-    """Un ingrediente con su stock; con `location_id`, el de ese local (422 si es de otro país)."""
+def get_ingredient(
+    session: Session, ingredient_id: int, location_id: int | None = None, countries: Collection[str] | None = None
+) -> IngredientRead:
+    """Un ingrediente con su stock; con `location_id`, el de ese local (422 si es de otro país).
+
+    Con `countries` (los que ve la cuenta, PR 10), 403 `country_not_allowed` si el ingrediente es de otro, antes
+    de mirar el local: no hace falta otra consulta.
+    """
     row = session.exec(_stock_query().where(Ingredient.id == ingredient_id)).first()
     if row is None:
         raise ingredient_not_found(ingredient_id)
     ingredient, stock = row
+    if countries is not None:
+        ensure_country_visible(ingredient.country, countries)
     if location_id is not None:
         _check_location(session, ingredient, location_id)
     stocks = _location_stocks(session, ingredient_id=ingredient_id, location_id=location_id)
     minimums = configured_minimums(session, ingredient_id=ingredient_id, location_id=location_id)
     return _to_ingredient_read(ingredient, stock, stocks, minimums, location_id)
+
+
+def location_country(session: Session, location_id: int) -> str:
+    """El país del local; 422 `unknown_location` si no está en el catálogo, 503 si no se puede leer."""
+    return _catalog_location(session, location_id).country
 
 
 def stock_at(session: Session, ingredient_id: int, location_id: int) -> float:
@@ -493,6 +508,8 @@ def _folded(column):
 
 
 def _filtered(query, model: type[IngredientEntry] | type[IngredientExit], filters: OrderFilters):
+    if filters.country is not None:
+        query = query.where(col(Ingredient.country) == filters.country.value)
     if filters.ingredient_id is not None:
         query = query.where(col(model.ingredient_id) == filters.ingredient_id)
     if filters.q:
@@ -541,13 +558,17 @@ def count_orders(session: Session, filters: OrderFilters | None = None) -> int:
 
 
 def spend_by_supplier(
-    session: Session, since: datetime, until: datetime, supplier_id: int | None = None
+    session: Session,
+    since: datetime,
+    until: datetime,
+    supplier_id: int | None = None,
+    countries: Collection[str] | None = None,
 ) -> list[SupplierSpend]:
     """Entradas de `since` (incluido) a `until` (excluido) agrupadas por proveedor y país del ingrediente.
 
     Lo pide `procurement` para las compras consolidadas (PR 6): una consulta agrupada. El gasto es la
     suma de `quantity × unit_cost`; las entradas sin coste cuentan, pero no suman. Con `supplier_id`,
-    solo las unidas a ese proveedor.
+    solo las unidas a ese proveedor; con `countries`, solo las de ingredientes de esos países (PR 10).
     """
     name = func.trim(col(IngredientEntry.supplier_name))
     statement = (
@@ -566,6 +587,8 @@ def spend_by_supplier(
     )
     if supplier_id is not None:
         statement = statement.where(col(IngredientEntry.supplier_id) == supplier_id)
+    if countries is not None:
+        statement = statement.where(col(Ingredient.country).in_(list(countries)))
     return [
         SupplierSpend(
             supplier_id=linked_id,

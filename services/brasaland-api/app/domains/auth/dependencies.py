@@ -12,7 +12,7 @@ dependencia (en el endpoint o al registrar un router) para que la ruta exija un 
 más los que le abrió un admin (`extra_countries`); usuario, el de su local. Sin local, ninguno.
 """
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import OAuth2PasswordBearer
 from sqlmodel import Session
 
@@ -134,3 +134,10 @@ def get_visible_countries(
     except locations_service.LocationsUnavailable as error:
         raise locations_service.unavailable_response(error) from error
     return visible_countries(user, countries)
+
+
+
+def remember_visible_countries(request: Request, countries: list[CountryCode] = Depends(get_visible_countries)) -> None:
+    """Guarda los países visibles en `request.state` para los routers que no pueden importar `auth`
+    (compras; ver `app.core.countries.request_countries`)."""
+    request.state.visible_countries = countries
