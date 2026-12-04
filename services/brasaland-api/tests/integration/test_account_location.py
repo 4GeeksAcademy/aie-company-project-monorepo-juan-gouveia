@@ -1,6 +1,7 @@
 """El local de cada cuenta (PR 5, decisiones D4 y D7; brecha B10 del plan de telemetría).
 
-- Un admin asigna el local con `PUT /users/{id}` (`location_id`, null para quitarlo); nadie más.
+- Un admin asigna el local con `PUT /users/{id}` (`location_id`); nadie más. Quitarlo (null) solo se puede
+  a un admin o a una cuenta desactivada (PR 10: el país sale del local).
 - `GET /auth/me` y `GET /users/{id}` lo devuelven.
 - Gerentes y usuarios solo registran órdenes (entradas y salidas) de su local; sin local, ninguna. Un
   admin, en cualquier local. El 403 llega antes de mirar el ingrediente o el stock.
@@ -34,7 +35,7 @@ def beef(api, admin_headers):
 # --- Asignar el local -------------------------------------------------------------------------
 
 
-def test_an_admin_assigns_and_removes_the_location_of_an_account(api, make_user, admin_headers):
+def test_an_admin_assigns_a_location_but_cannot_remove_it_from_an_active_manager(api, make_user, admin_headers):
     user, user_headers = make_user("ana@brasaland.com", role=Role.MANAGER)
 
     assigned = api.put(f"{USERS}/{user.id}", json={"location_id": 3}, headers=admin_headers)
@@ -46,8 +47,11 @@ def test_an_admin_assigns_and_removes_the_location_of_an_account(api, make_user,
 
     removed = api.put(f"{USERS}/{user.id}", json={"location_id": None}, headers=admin_headers)
 
-    assert removed.json()["location_id"] is None
-    assert api.get(ME, headers=user_headers).json()["location_id"] is None
+    assert removed.status_code == 422
+    assert removed.json()["error"]["details"] == [
+        {"field": "location_id", "message": "Una cuenta que no es de admin necesita un local: su país sale de él."}
+    ]
+    assert api.get(ME, headers=user_headers).json()["location_id"] == 3
 
 
 def test_a_new_account_has_no_location(api, make_user):

@@ -24,14 +24,25 @@ def test_assigns_a_location(auth_store, ana, capsys):
     assert "ana@brasaland.com (manager) ahora tiene el local 3." in capsys.readouterr().out
 
 
-def test_removes_the_location_and_keeps_role_and_password(auth_store, ana):
+def test_removes_the_location_of_an_admin_and_keeps_role_and_password(auth_store):
+    admin, _ = service.create_user(auth_store, UserCreate(email="jefa@brasaland.com", password="clave-de-jefa"), role=Role.ADMIN)
+    main(["jefa@brasaland.com", "3"], auth_store)
+
+    assert main(["jefa@brasaland.com", "ninguno"], auth_store) == 0
+
+    user = stored(auth_store, admin)
+    assert (user.location_id, user.role) == (None, Role.ADMIN)
+    assert service.authenticate_user(auth_store, "jefa@brasaland.com", "clave-de-jefa") is not None
+
+
+def test_an_active_account_that_is_not_admin_keeps_its_location(auth_store, ana, capsys):
+    # PR 10: su país sale del local; quitarlo es un error y no cambia nada.
     main(["ana@brasaland.com", "3"], auth_store)
 
-    assert main(["ana@brasaland.com", "ninguno"], auth_store) == 0
+    assert main(["ana@brasaland.com", "ninguno"], auth_store) == 1
 
-    user = stored(auth_store, ana)
-    assert (user.location_id, user.role) == (None, Role.MANAGER)
-    assert service.authenticate_user(auth_store, "ana@brasaland.com", "clave-de-ana") is not None
+    assert "necesita un local" in capsys.readouterr().err
+    assert stored(auth_store, ana).location_id == 3
 
 
 def test_the_same_location_changes_nothing(auth_store, ana, capsys):

@@ -105,6 +105,9 @@ def test_me_returns_email_role_and_profile(api, make_user):
         "role": "user",
         # El local de la cuenta (PR 5, D4): una cuenta nueva no tiene.
         "location_id": None,
+        # Los países que ve (PR 10): sin local, ninguno.
+        "countries": [],
+        "extra_countries": [],
         "profile": {"name": "Ana", "phone": "+57 300", "address": "Medellín"},
     }
 
@@ -165,6 +168,6 @@ def test_token_of_deactivated_user_is_403(api, make_user, auth_store):
 
 
 def test_role_change_applies_without_new_token(api, make_user, auth_store):
-    user, headers = make_user()
+    user, headers = make_user(location_id=1)
     service.update_user(auth_store, user.id, UserUpdate(role="manager"))
     assert api.get(ME, headers=headers).json()["role"] == "manager"

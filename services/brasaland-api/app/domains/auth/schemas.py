@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.countries import CountryCode
 from app.domains.profiles.models import ProfileRead
 from app.domains.users.models import Email, Password, Role
 
@@ -36,6 +37,11 @@ class CurrentUser(BaseModel):
     location_id: int | None = Field(
         description="Local de la cuenta (1–14); null si no tiene. Gerentes y usuarios solo registran órdenes de ese local"
     )
+    countries: list[CountryCode] = Field(
+        description="Países que puede ver la cuenta (PR 10): admin, todos; el resto, el de su local y, si es gerente, "
+        "los que le abrió un admin. Vacío si no tiene local"
+    )
+    extra_countries: list[CountryCode] = Field(description="Países que un admin le abrió además del de su local (solo gerentes)")
     profile: ProfileRead | None = Field(description="Nombre visible y datos de contacto; null si no tiene perfil")
 
 

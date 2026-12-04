@@ -10,6 +10,8 @@ Si la tabla no existe (falta la migración) o la base falla, se lanza `Locations
 guardar nada en la cache.
 """
 
+import json
+
 from pydantic import TypeAdapter
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
@@ -81,3 +83,12 @@ def get_location(session: Session, location_id: int) -> Location | None:
 def list_locations_json(session: Session) -> tuple[bytes, bool]:
     """El catálogo como JSON, desde la cache si está; el booleano dice si fue un acierto."""
     return locations_cache.get_or_load(CACHE_KEY, lambda: LOCATION_LIST.dump_json(list_locations(session)))
+
+
+def location_countries(session: Session) -> dict[int, str]:
+    """El país de cada local (`{id: "CO" | "US"}`), desde el mismo JSON en cache que `GET /locations`.
+
+    De aquí sale el país de una cuenta (PR 10): el de su local.
+    """
+    body, _ = list_locations_json(session)
+    return {location["id"]: location["country"] for location in json.loads(body)}

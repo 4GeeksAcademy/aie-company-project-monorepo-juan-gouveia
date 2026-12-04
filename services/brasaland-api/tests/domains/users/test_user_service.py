@@ -50,7 +50,7 @@ def test_name_and_contact_are_stored_in_profile_not_in_user(auth_store, tmp_path
     data = stored_json(auth_store, tmp_path)
     (user_document,) = data["users"].values()
     (profile_document,) = data["profiles"].values()
-    assert set(user_document) == {"id", "email", "hashed_password", "is_active", "pending_approval", "role", "created_at"}
+    assert set(user_document) == {"id", "email", "hashed_password", "is_active", "pending_approval", "role", "extra_countries", "created_at"}
     assert {"name", "phone", "address"} <= set(profile_document)
 
 
@@ -97,11 +97,13 @@ def test_list_users_by_creation_date(auth_store):
 
 def test_update_changes_only_sent_fields(auth_store):
     user, _ = service.create_user(auth_store, new_user())
+    user = service.update_user(auth_store, user.id, UserUpdate(location_id=1))
     updated = service.update_user(auth_store, user.id, UserUpdate(role="manager"))
     assert updated.role == Role.MANAGER
     assert updated.email == user.email
     assert updated.hashed_password == user.hashed_password
     assert updated.created_at == user.created_at
+    assert updated.location_id == 1
 
 
 def test_update_password_stores_new_hash(auth_store):

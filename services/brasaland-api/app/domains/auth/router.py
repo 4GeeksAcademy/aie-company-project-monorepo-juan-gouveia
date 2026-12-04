@@ -12,11 +12,18 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 
 from app.core.config import Settings, get_settings
+from app.core.countries import CountryCode
 from app.core.email import EmailSender, get_email_sender, send_safely
 from app.core.errors import ApiError
 from app.core.security import create_access_token
 from app.domains.auth import passwords
-from app.domains.auth.dependencies import BEARER_CHALLENGE, account_blocked, get_current_user, unauthorized
+from app.domains.auth.dependencies import (
+    BEARER_CHALLENGE,
+    account_blocked,
+    get_current_user,
+    get_visible_countries,
+    unauthorized,
+)
 from app.domains.auth.schemas import (
     FORGOT_PASSWORD_MESSAGE,
     ChangePasswordRequest,
@@ -128,16 +135,26 @@ async def login(request: Request, store: AuthStore = Depends(get_auth_store)) ->
 @router.get(
     "/me",
     response_model=CurrentUser,
-    responses={401: {"description": "Falta el token o no es válido"}, 403: {"description": "Cuenta desactivada"}},
+    responses={
+        401: {"description": "Falta el token o no es válido"},
+        403: {"description": "Cuenta desactivada"},
+        503: {"description": "No se pudo leer el catálogo de locales para saber el país (`locations_unavailable`)"},
+    },
 )
-def read_me(user: User = Depends(get_current_user), store: AuthStore = Depends(get_auth_store)) -> CurrentUser:
-    """Email, rol y local del usuario autenticado, con su perfil vinculado (nombre y datos de contacto)."""
+def read_me(
+    user: User = Depends(get_current_user),
+    store: AuthStore = Depends(get_auth_store),
+    countries: list[CountryCode] = Depends(get_visible_countries),
+) -> CurrentUser:
+    """Email, rol, local y países visibles del usuario autenticado, con su perfil (nombre y datos de contacto)."""
     profile = store.profiles.get_by_user_id(user.id)
     return CurrentUser(
         id=user.id,
         email=user.email,
         role=user.role,
         location_id=user.location_id,
+        countries=countries,
+        extra_countries=user.extra_countries,
         profile=profile.to_read() if profile is not None else None,
     )
 
