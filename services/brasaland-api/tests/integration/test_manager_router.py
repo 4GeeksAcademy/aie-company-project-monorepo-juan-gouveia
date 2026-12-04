@@ -279,8 +279,9 @@ def test_a_missing_table_is_a_503_without_details(auth_headers, inventory_engine
     assert "incident_seed_log" not in response.text
 
 
-def test_other_domains_keep_422_for_validation_errors(api):
-    assert api.post("/api/v1/suppliers", json={}).status_code == 422
+def test_other_domains_keep_422_for_validation_errors(api, manager_headers):
+    # Con un gerente: desde el PR 7b, dar de alta proveedores no es del rol `user`.
+    assert api.post("/api/v1/suppliers", json={}, headers=manager_headers).status_code == 422
 
 
 def test_csv_analyzer_routes_still_work_next_to_the_manager(client, sample_upload):

@@ -10,12 +10,14 @@ import type { Supplier } from "@/types/supplier";
 interface SupplierListProps {
   suppliers: Supplier[];
   onUpdated: (supplier: Supplier) => void;
+  // Admin o gerente: cambiar tarifa y estado, y ver las compras (PR 7b, D6).
+  canManage: boolean;
 }
 
 // Una sola lista: tarjetas apiladas en móvil y columnas alineadas desde md.
 const COLUMNS = "md:grid md:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1.5fr)_minmax(0,1.4fr)_8rem] md:gap-4";
 
-export default function SupplierList({ suppliers, onUpdated }: SupplierListProps) {
+export default function SupplierList({ suppliers, onUpdated, canManage }: SupplierListProps) {
   // Proveedor con el detalle abierto (historial de tarifas y compras, PR 6); uno a la vez.
   const [openId, setOpenId] = useState<number | null>(null);
 
@@ -65,11 +67,11 @@ export default function SupplierList({ suppliers, onUpdated }: SupplierListProps
                   ))}
                 </ul>
 
-                <RateEditor supplier={supplier} onUpdated={onUpdated} />
+                <RateEditor supplier={supplier} onUpdated={onUpdated} canEdit={canManage} />
 
                 <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-start">
                   <SupplierStatusBadge status={supplier.status} />
-                  <StatusToggle supplier={supplier} onUpdated={onUpdated} />
+                  {canManage && <StatusToggle supplier={supplier} onUpdated={onUpdated} />}
                 </div>
               </div>
 
@@ -80,12 +82,18 @@ export default function SupplierList({ suppliers, onUpdated }: SupplierListProps
                 onClick={() => setOpenId(open ? null : supplier.id)}
                 className="self-start text-sm font-semibold text-red-700 underline-offset-2 hover:underline"
               >
-                {open ? "Ocultar historial y compras" : "Ver historial de tarifas y compras"}
+                {canManage
+                  ? open
+                    ? "Ocultar historial y compras"
+                    : "Ver historial de tarifas y compras"
+                  : open
+                    ? "Ocultar historial"
+                    : "Ver historial de tarifas"}
               </button>
               {open && (
                 <div id={`proveedor-${supplier.id}-detalle`}>
                   {/* La key: un cambio de tarifa en la fila vuelve a pedir el historial. */}
-                  <SupplierDetail key={supplier.updated_at} supplier={supplier} />
+                  <SupplierDetail key={supplier.updated_at} supplier={supplier} showPurchases={canManage} />
                 </div>
               )}
             </li>

@@ -16,7 +16,7 @@ from app.core.email import EmailSender, get_email_sender, send_safely
 from app.core.errors import ApiError
 from app.core.security import create_access_token
 from app.domains.auth import passwords
-from app.domains.auth.dependencies import BEARER_CHALLENGE, get_current_user, unauthorized
+from app.domains.auth.dependencies import BEARER_CHALLENGE, account_blocked, get_current_user, unauthorized
 from app.domains.auth.schemas import (
     FORGOT_PASSWORD_MESSAGE,
     ChangePasswordRequest,
@@ -93,15 +93,17 @@ def issue_login_token(store: AuthStore, credentials: LoginRequest) -> Token:
 
     - Email inexistente o contraseña incorrecta → 401 `invalid_credentials` (misma respuesta en
       ambos casos, para no revelar qué emails están registrados).
-    - Credenciales correctas de una cuenta desactivada → 403 `inactive_user`.
+    - Credenciales correctas de una cuenta pendiente de aprobación → 403 `pending_approval` (PR 7b);
+      de una cuenta desactivada → 403 `inactive_user`.
 
     Está separada de la ruta (que lee el cuerpo de la petición) para poder probarla sin HTTP.
     """
     user = service.authenticate_user(store, credentials.email, credentials.password)
     if user is None:
         raise ApiError(401, "invalid_credentials", "Email o contraseña incorrectos.", headers=BEARER_CHALLENGE)
-    if not user.is_active:
-        raise ApiError(403, "inactive_user", "Esta cuenta está desactivada. Contacta con un administrador.")
+    blocked = account_blocked(user)
+    if blocked is not None:
+        raise blocked
     return Token(access_token=create_access_token(user.id))
 
 
@@ -111,7 +113,7 @@ def issue_login_token(store: AuthStore, credentials: LoginRequest) -> Token:
     openapi_extra={"requestBody": LOGIN_REQUEST_BODY},
     responses={
         401: {"description": "Email o contraseña incorrectos (`invalid_credentials`)"},
-        403: {"description": "La cuenta está desactivada (`inactive_user`)"},
+        403: {"description": "La cuenta espera aprobación (`pending_approval`) o está desactivada (`inactive_user`)"},
         415: {"description": "El cuerpo no es JSON ni formulario (`unsupported_media_type`)"},
         422: {"description": "Faltan el email o la contraseña (`invalid_request`)"},
     },

@@ -203,6 +203,14 @@ def auth_headers(make_user):
 
 
 @pytest.fixture
+def manager_headers(make_user):
+    """Cabeceras con el token de un gerente: los cambios en proveedores y las compras son de admin o
+    gerente (matriz de permisos D6 del PR 7b)."""
+    _, headers = make_user("gerencia@brasaland.com", role=Role.MANAGER)
+    return headers
+
+
+@pytest.fixture
 def sample_upload():
     """El CSV del briefing como archivo subido."""
     return {"file": (SAMPLE.name, SAMPLE.read_bytes(), "text/csv")}

@@ -71,6 +71,8 @@ npm run test:coverage                    # lo mismo con cobertura (equivale a je
 
 ## Casos por módulo
 
+> **Cambio posterior (PR 7b, 2026-12-04):** el registro crea ahora la cuenta inactiva y pendiente de aprobación, así que REG-F1 espera un `user` pendiente en lugar de uno activo. `test_account_approval.py` (18 casos, APR-F1 a APR-L4) cubre el correo a cada admin activo (sin acciones de un clic y con el nombre escapado), el 403 `pending_approval` en el login y con un token anterior (una contraseña incorrecta sigue siendo `invalid_credentials`, y una cuenta pendiente no recibe enlace de restablecimiento), aprobar y rechazar con sus correos, y que un admin no puede desactivarse, quitarse el rol ni borrarse. En `tests/integration/`, `test_role_permissions.py` comprueba por HTTP la matriz de proveedores y compras: cualquier cuenta consulta el directorio, un `user` recibe 403 sin cambiar nada, y un gerente o un admin pueden escribir. En el backoffice, `__tests__/cuentas/` y `__tests__/navigation/tools.test.ts` cubren la pantalla de cuentas y las herramientas de cada rol. Las tablas de abajo siguen siendo las de la entrega de AUTH-088.
+
 ### `test_token.py` — tokens de acceso y validación de la sesión
 
 Cubre `core/security.py` (crear y decodificar) y `get_current_user`, la dependencia de todas las rutas protegidas.

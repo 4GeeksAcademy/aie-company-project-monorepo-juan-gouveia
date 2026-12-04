@@ -37,6 +37,7 @@ Registro de cada punto en que la implementación se aparta de un briefing o de l
 24. [Stock y mínimos por local (PR 5)](#stock-y-mínimos-por-local-pr-5) (brechas B3 y B10 del plan de telemetría, rama `feature/stock-by-location`)
 25. [TinyDB a Supabase (PR 6)](#tinydb-a-supabase-pr-6) (proveedores e incidencias en Supabase, unión con el inventario y huecos de Compras, rama `feature/tinydb-to-supabase`)
 26. [Sesión en una cookie `httpOnly` (PR 7a)](#sesión-en-una-cookie-httponly-pr-7a) (riesgos de AUTH-02, rama `feature/auth-cookie-session`)
+27. [Registro con aprobación, cuentas y permisos por rol (PR 7b)](#registro-con-aprobación-cuentas-y-permisos-por-rol-pr-7b) (riesgos de AUTH-02, rama `feature/accounts-approval`)
 
 ---
 
@@ -213,6 +214,8 @@ Todo lo de esta tabla se ejecutó el 3 de noviembre de 2026.
 Ticket AUTH-01: usuarios (solo credenciales), perfiles uno a uno, login con JWT, la dependencia `get_current_user` y su aplicación a las rutas no públicas. Los modelos, los roles (`admin`, `manager`, `user`), los campos y los nombres (`get_current_user`, `user_uuid`, `ACCESS_TOKEN_EXPIRE_MINUTES`) coinciden con el briefing. Las diferencias son de rutas y de decisiones de seguridad que el briefing no concreta.
 
 > **Estado:** implementado y verificado. Exigen token todas las rutas salvo `POST /auth/login`, `POST /users` y `GET /health`, incluidas las 8 rutas existentes de `incidents` y `suppliers` (el briefing pide al menos 5).
+>
+> **Cambio posterior (PR 7b, 2026-12-04):** `POST /users` sigue siendo público y crea cuentas `user`, pero inactivas y pendientes de aprobación: no pueden iniciar sesión hasta que un admin las active. Además, un admin ya no puede desactivarse, quitarse el rol ni borrarse. Ver [Registro con aprobación, cuentas y permisos por rol (PR 7b)](#registro-con-aprobación-cuentas-y-permisos-por-rol-pr-7b).
 
 | Qué | Briefing | Implementación | Motivo principal |
 | --- | --- | --- | --- |
@@ -253,7 +256,7 @@ Estas decisiones no se apartan del briefing, pero concretan lo que no especifica
 | El JWT lleva solo `sub` (el `id`), `iat` y `exp`, firmado con HS256 | "El token debe llevar como mínimo el ID del usuario"; el rol se lee de TinyDB en cada petición, así un cambio de rol o una desactivación aplica al momento | No hay revocación de tokens: un token robado vale hasta que caduca, salvo que se desactive o borre la cuenta. Desde AUTH-03, cambiar o restablecer la contraseña también lo invalida ([apartado 4](#4-invalidación-del-token-y-cierre-de-sesiones)) |
 | `SECRET_KEY` y `ACCESS_TOKEN_EXPIRE_MINUTES` son obligatorias y sin valor por defecto; la API no arranca sin ellas | "Se leen desde variables de entorno, no están hardcodeadas" | En local se cargan con `uv run --env-file .env` |
 | `GET`, `PUT` y `DELETE /users/{id}`: solo la propia cuenta o un admin; 403 aunque el ID no exista | Criterio "acceder o actualizar las credenciales de otro usuario recibe 403"; no revelar qué IDs existen | — |
-| `role` e `is_active` solo los cambia un admin (403) | Un usuario no puede darse más permisos | Un admin puede quitarse a sí mismo el rol |
+| `role` e `is_active` solo los cambia un admin (403) | Un usuario no puede darse más permisos | Un admin podía quitarse a sí mismo el rol; desde el PR 7b, 403 |
 | `PUT` cambia solo los campos enviados | El briefing usa `PUT` para "actualizar campos" | Diverge de la propuesta de arquitectura, que no usa `PUT`; manda el briefing |
 | `DELETE /users/{id}` responde 200 con el usuario eliminado y borra su perfil | Igual que en proveedores; el briefing pide borrar el perfil vinculado | — |
 | Perfiles por `/profiles/me` y por `/profiles/{user_id}`: leerlo, el dueño o un admin; modificarlo, solo el dueño (403 en otro caso, también para un admin) | "Solo el dueño del perfil puede modificarlo", y el criterio de evaluación pide 403 al acceder o actualizar el perfil de otro usuario | Un admin no edita perfiles ajenos |
@@ -297,6 +300,8 @@ Las diferencias son de camino (el token pasa por el intermediario), de la propue
 > **Estado:** implementado y verificado. Solo hay una app afectada, `uis/backoffice`: es la única app Next.js aparte del website, que sigue intacto.
 >
 > **Cambio posterior (PR 7a, 2026-12-03):** el token ya no vive en `localStorage`, sino en una cookie `httpOnly` que gestiona el intermediario, y `proxy.ts` protege las vistas desde el servidor. Es una divergencia deliberada de este ticket, por seguridad: ver [Sesión en una cookie `httpOnly` (PR 7a)](#sesión-en-una-cookie-httponly-pr-7a). Lo que sigue describe la entrega de AUTH-02.
+>
+> **Cambio posterior (PR 7b, 2026-12-04):** el registro ya no inicia sesión: la cuenta espera la aprobación de un admin, y cada rol solo ve sus herramientas. Ver [Registro con aprobación, cuentas y permisos por rol (PR 7b)](#registro-con-aprobación-cuentas-y-permisos-por-rol-pr-7b).
 
 | Qué | Ticket o propuesta | Implementación | Motivo principal |
 | --- | --- | --- | --- |
@@ -337,10 +342,10 @@ Estas decisiones no se apartan del ticket, pero concretan lo que no especifica.
 | Al expirar la sesión, el login muestra el motivo (`?reason=expired` o `inactive`) | El usuario entiende por qué tiene que volver a entrar | — |
 | En el login, un 401 se muestra como "credenciales incorrectas" y no cierra la sesión | Es el único sitio donde un 401 no significa sesión inválida | — |
 | Sincronización entre pestañas con el evento `storage` | Cerrar sesión en una pestaña la cierra en todas; con otra cuenta, las demás recargan el usuario | — |
-| Registro: si el login automático falla tras crear la cuenta, se muestra "Cuenta creada" con enlace al login | La cuenta ya existe; repetir el registro daría 409 | — |
+| Registro: si el login automático falla tras crear la cuenta, se muestra "Cuenta creada" con enlace al login | La cuenta ya existe; repetir el registro daría 409 | Desde el PR 7b no hay login automático: la cuenta espera aprobación |
 | Perfil: solo se envían los campos cambiados, y un campo vacío se envía como `null` | `PUT /profiles/me` cambia solo los campos enviados y `null` vacía el campo; así no se pisan datos sin querer | — |
 | Por debajo de `xl`, "Mi perfil" y "Cerrar sesión" se muestran como iconos con `aria-label` | `FilterBar` depende de la altura fija de la cabecera, y con 4 herramientas el texto no cabe | El nombre del usuario solo se ve desde `xl` (y al pasar el ratón) |
-| Registro abierto | El ticket pide `/register` y `POST /users` es público (AUTH-01) | Cualquiera puede crearse una cuenta `user` y entrar en el backoffice; aún no hay permisos por herramienta |
+| Registro abierto | El ticket pide `/register` y `POST /users` es público (AUTH-01) | Cualquiera podía crearse una cuenta `user` y entrar en el backoffice, sin permisos por herramienta. Resuelto en el PR 7b: registro con aprobación y permisos por rol |
 
 ### 4. Cómo verificarlo
 
@@ -2276,7 +2281,7 @@ Las verificaciones de las secciones [Directorio de proveedores](#directorio-de-p
 
 ## Sesión en una cookie `httpOnly` (PR 7a)
 
-Rama `feature/auth-cookie-session` (2026-12-03), primera mitad del PR 7 del plan de PR ("riesgos de AUTH-02"); la segunda, el PR 7b, cerrará el registro y añadirá permisos por rol. Decisiones del desarrollador D1–D3 en `memory-bank/progress.md`.
+Rama `feature/auth-cookie-session` (2026-12-03), primera mitad del PR 7 del plan de PR ("riesgos de AUTH-02"); la segunda, el PR 7b, cerró el registro y añadió permisos por rol ([sección propia](#registro-con-aprobación-cuentas-y-permisos-por-rol-pr-7b)). Decisiones del desarrollador D1–D3 en `memory-bank/progress.md`.
 
 AUTH-02 pidió guardar el token en `localStorage`, y así se entregó ([apartado 2](#2-localstorage-frente-a-la-propuesta-de-arquitectura)). Ese apartado dejó anotado el coste: un script inyectado en la página podría leer el token. Este PR lo resuelve como preveía la propuesta de arquitectura (5.2): el token vive en una cookie que JavaScript no puede leer. **Es una divergencia deliberada del ticket AUTH-02, decidida por el desarrollador por seguridad** (D1: "está más que justificado por seguridad").
 
@@ -2314,3 +2319,68 @@ El intermediario devuelve, en lugar del token, sus datos públicos: `user_id` (e
 | Vistas protegidas sin cookie van al login | ✅ | `__tests__/bff/proxy-file.test.ts`; en vivo, `/`, `/proveedores`, `/inventario/ingredientes` y `/account/profile` redirigen a `/login?next=…` |
 | Cierre de sesión, caducidad y varias pestañas | ✅ | `__tests__/auth/session.test.ts` y `__tests__/bff/logout.test.ts`; en el navegador, cerrar sesión en una pestaña lleva a la otra al login, y cambiar la contraseña mantiene la sesión (prueba del desarrollador) |
 | Telemetría sin leer el token | ✅ | `__tests__/telemetry/` con los datos públicos de la sesión; los eventos no cambian |
+
+---
+
+## Registro con aprobación, cuentas y permisos por rol (PR 7b)
+
+Rama `feature/accounts-approval` (2026-12-03 y 2026-12-04), segunda mitad del PR 7 del plan de PR ("riesgos de AUTH-02"). Decisiones del desarrollador D4–D6 en `memory-bank/progress.md`.
+
+Cierra los otros dos límites anotados en AUTH-02 ([apartado 3](#3-decisiones-de-funcionamiento)): el registro era abierto, así que cualquiera podía crearse una cuenta y entrar en el backoffice, y toda cuenta veía todas las herramientas. **Se aparta de AUTH-01 y AUTH-02 a propósito:** registrarse ya no da acceso. El backoffice es interno, y el desarrollador decidió que cada cuenta nueva la apruebe un admin (D4).
+
+| Tema | Tickets AUTH-01 y AUTH-02 | Implementación | Motivo |
+| --- | --- | --- | --- |
+| Cuenta recién registrada | `user` por defecto, activa | `user`, inactiva y con `pending_approval`; el login y cualquier token anterior responden 403 `pending_approval` ("Tu cuenta está pendiente de aprobación.") | Que nadie entre sin que un admin lo decida (D4) |
+| Registro en el backoffice | Crear la cuenta e iniciar sesión | Muestra "Tu cuenta está creada y pendiente de aprobación. Te avisaremos por correo.", sin login | No hay sesión que iniciar hasta la aprobación (D5b) |
+| Aprobar y rechazar | — | Aprobar: `PUT /users/{id}` con `is_active: true`. Rechazar: `DELETE /users/{id}` de una cuenta pendiente. Las dos avisan por correo a quien se registró | Sin endpoints nuevos ([apartado 1](#1-sin-endpoints-nuevos-para-aprobar-y-rechazar)) |
+| Gestión de cuentas | `/docs` y `uv run set-location` | Pantalla `/cuentas`, solo admin, y contador de pendientes en la cabecera | La aprobación no puede depender de alguien con acceso al servidor (D5) |
+| Permisos por herramienta | AUTH-01 solo reserva al admin `GET /users`, `role` e `is_active` | Una matriz por rol, aplicada por la API y reflejada en el menú, la portada y las vistas del backoffice | `CONTEXT.md` no la define: la decidió el desarrollador (D6) |
+
+### 1. Sin endpoints nuevos para aprobar y rechazar
+
+Aprobar es activar la cuenta, y rechazar es borrarla: `PUT` y `DELETE /users/{id}` ya existían y ya eran de admin para `is_active`. La API reconoce el caso por la marca `pending_approval`: al activarla la quita y envía el correo de aprobación, y al borrar una cuenta pendiente envía el de rechazo. Las cuentas guardadas antes del PR 7b no tienen el campo y valen como aprobadas, así que nada cambia para ellas. `GET /users` añade a cada cuenta el `name` de su perfil (`UserListItem`), para que `/cuentas` no pida cada perfil por separado.
+
+Un admin no puede desactivar su cuenta, quitarse el rol `admin` ni borrarla (403 `forbidden`): así siempre queda alguien que pueda aprobar. Puede hacerlo con otro admin.
+
+### 2. Correos
+
+Salen con Resend, como el restablecimiento de contraseña (AUTH-03), y con `send_safely` después de responder: un fallo del proveedor solo se registra y no bloquea el registro, la aprobación ni el rechazo.
+
+- **A cada admin activo, en cada registro (D4b):** quién se registró y un enlace a `/cuentas?estado=pendiente`. **Sin acciones de un clic:** un enlace que aprobara o rechazara sería un token capaz de activar cuentas, y la acción se hace en `/cuentas`, con sesión. Por si el correo no llega o falta `RESEND_API_KEY`, la cabecera muestra a los admins el número de cuentas pendientes.
+- **A quien se registró (D5b):** al aprobar, su rol, su local y el enlace al login; al rechazar, el texto fijado por el desarrollador: "Tu solicitud de acceso a Brasaland no fue aprobada, ponte en contacto con un administrador."
+
+### 3. La matriz de permisos
+
+| Herramienta | admin | manager | user |
+| --- | --- | --- | --- |
+| Reporte semanal, alertas de precio | ✅ | ✅ | — |
+| Inventario (órdenes de su local, PR 5) | ✅ | ✅ | ✅ |
+| Directorio de proveedores e historial de tarifas (consulta) | ✅ | ✅ | ✅ |
+| Proveedores: alta, tarifa, estado, borrado; compras | ✅ | ✅ | — |
+| Análisis de incidencias, gestor, registrar incidencia | ✅ | ✅ | ✅ |
+| Talent Pipeline Tracker | ✅ | ✅ | — |
+| Pruebas de funciones | ✅ | — | — |
+| Telemetría, `/cuentas` | ✅ | — | — |
+
+- **En la API:** las escrituras de proveedores y `GET /purchases` pasan a `require_manager_or_admin`; el reporte semanal, las alertas de precio, la telemetría y `/users` ya tenían su guarda. La de compras se aplica al registrar el router en `main.py`, para no romper la regla de fronteras entre dominios del PR 6.
+- **En el backoffice:** cada herramienta de `lib/tools.ts` declara sus roles. El menú, la portada y las pestañas del inventario solo muestran las de la cuenta, y una ruta de otro rol muestra "Sin permiso" sin cargar la página. En `/proveedores`, un `user` solo consulta: no ve el alta, la tarifa, el estado ni las compras.
+
+### 4. Límites
+
+- **El Talent Pipeline Tracker y las pruebas de funciones solo se limitan en la interfaz:** el tracker llama a una API de terceros y `/funciones` usa datos locales, así que no hay guarda en la API de Brasaland que aplicar.
+- **Un cambio de rol con la sesión abierta:** la API lo aplica en la petición siguiente, porque lee el rol en cada una; el menú cambia cuando el backoffice vuelve a pedir `GET /auth/me` (al recargar o al iniciar sesión en otra pestaña).
+- **Sin `login_failed` para las cuentas pendientes:** su esquema no tiene ese motivo, y añadirlo cambiaría el esquema de telemetría. Un intento de login de una cuenta pendiente no emite evento.
+- **La aprobación depende de que haya un admin activo:** sin ninguno, nadie recibe el aviso. El primero se crea con `uv run create-admin`, que crea cuentas activas.
+
+### Verificación
+
+| Criterio | Cumplimiento | Evidencia |
+| --- | --- | --- |
+| Una cuenta nueva no entra hasta que un admin la aprueba | ✅ | `tests/auth/test_account_approval.py` (403 `pending_approval` en el login y con un token anterior); `test_register.py` (REG-F1, cuenta pendiente) |
+| Aviso a los admins, sin acciones de un clic | ✅ | `test_account_approval.py` (APR-F1 y APR-L1: cada admin activo y nadie más, sin enlaces de acción, nombre escapado) |
+| Aprobar y rechazar avisan a quien se registró | ✅ | `test_account_approval.py` (APR-F2, APR-F3, APR-L2 y APR-L3: rol, local y enlace al login; texto fijado del rechazo; reactivar o borrar una cuenta aprobada no envía nada) |
+| Un admin no puede dejarse fuera | ✅ | `test_account_approval.py` (APR-X2 y APR-L4) |
+| La API aplica la matriz | ✅ | `tests/integration/test_role_permissions.py` (un `user` recibe 403 sin cambiar nada; gerente y admin escriben; cualquiera consulta) |
+| `/cuentas` y el contador de pendientes | ✅ | `uis/backoffice/__tests__/cuentas/` (estado, filtro, orden y contador) |
+| Cada rol ve solo sus herramientas | ✅ | `__tests__/navigation/tools.test.ts` y `__tests__/auth/permissions.test.ts`; en el navegador, una cuenta de cada rol (prueba del desarrollador, 2026-12-04) |
+| Sin regresiones | ✅ | API: `uv run pytest` (1502) y `uvx ruff@0.17.6 check .`; backoffice: Jest (572), `tsc`, ESLint y `npm run build` |

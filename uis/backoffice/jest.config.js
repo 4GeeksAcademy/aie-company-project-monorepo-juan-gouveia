@@ -35,10 +35,15 @@ module.exports = {
     "lib/auth/session.ts",
     "lib/auth/jwt.ts",
     "lib/auth/api-errors.ts",
+    // Permisos por rol (PR 7b).
+    "lib/auth/permissions.ts",
+    "lib/tools.ts",
     "lib/api-client.ts",
     "lib/format.ts",
     // Sesión en cookie del intermediario (PR 7a).
     "lib/bff/**/*.ts",
+    // Pantalla /cuentas (PR 7b).
+    "lib/cuentas/**/*.ts",
     "lib/error-message.ts",
     // Servicio de telemetría (captura de eventos). El catálogo es generado: lo comprueba catalog.test.ts.
     "lib/telemetry/**/*.ts",

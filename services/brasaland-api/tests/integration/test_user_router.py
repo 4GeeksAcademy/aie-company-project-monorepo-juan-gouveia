@@ -12,19 +12,35 @@ LOGIN = "/api/v1/auth/login"
 # --- POST /users (público) ---------------------------------------------------------------
 
 
-def test_register_creates_user_with_role_user_and_profile(api, auth_store):
+def test_register_creates_user_with_role_user_and_profile(api, auth_store, make_user, email_sender):
+    _, admin_headers = make_user("admin@brasaland.com", role=Role.ADMIN)
     payload = {"email": "Ana@Brasaland.com", "password": "parrilla-segura", "name": "Ana", "phone": "+57 300"}
     response = api.post(USERS, json=payload)
     assert response.status_code == 201
     body = response.json()
     # Solo el id y una confirmación: ni email, ni credenciales, ni perfil (docs/serialization-audit.md, U1).
-    assert body == {"id": body["id"], "message": "Cuenta creada."}
+    assert body == {"id": body["id"], "message": "Tu cuenta está creada y pendiente de aprobación. Te avisaremos por correo."}
     stored = auth_store.users.get(body["id"])
-    assert (stored.email, stored.role, stored.is_active) == ("ana@brasaland.com", Role.USER, True)
+    assert (stored.email, stored.role, stored.is_active, stored.pending_approval) == (
+        "ana@brasaland.com",
+        Role.USER,
+        False,
+        True,
+    )
     profile = auth_store.profiles.get_by_user_id(body["id"])
     assert (profile.name, profile.phone, profile.address) == ("Ana", "+57 300", None)
-    # El registro sirve para iniciar sesión.
-    assert api.post(LOGIN, json={"email": "ana@brasaland.com", "password": "parrilla-segura"}).status_code == 200
+
+    # PR 7b: el admin recibe el aviso; la cuenta no inicia sesión hasta que la aprueba.
+    assert [message.to for message in email_sender.sent] == ["admin@brasaland.com"]
+    credentials = {"email": "ana@brasaland.com", "password": "parrilla-segura"}
+    pending = api.post(LOGIN, json=credentials)
+    assert (pending.status_code, pending.json()["error"]["code"]) == (403, "pending_approval")
+
+    approved = api.put(f"{USERS}/{body['id']}", json={"is_active": True, "location_id": 3}, headers=admin_headers)
+    assert approved.status_code == 200
+    assert (approved.json()["is_active"], approved.json()["pending_approval"]) == (True, False)
+    assert email_sender.sent[-1].to == "ana@brasaland.com"
+    assert api.post(LOGIN, json=credentials).status_code == 200
 
 
 def test_register_without_profile_data(api, auth_store):
@@ -84,6 +100,16 @@ def test_admin_lists_all_users_without_hashes(api, make_user):
     assert response.status_code == 200
     assert [user["email"] for user in response.json()] == ["ana@brasaland.com", "admin@brasaland.com"]
     assert all("hashed_password" not in user for user in response.json())
+
+
+def test_list_item_is_the_public_account_plus_the_profile_name(api, make_user):
+    make_user("ana@brasaland.com", name="Ana")
+    _, admin_headers = make_user("admin@brasaland.com", role=Role.ADMIN)
+
+    (ana, _) = api.get(USERS, headers=admin_headers).json()
+
+    assert set(ana) == {"id", "email", "is_active", "role", "location_id", "pending_approval", "created_at", "name"}
+    assert ana["name"] == "Ana"
 
 
 @pytest.mark.parametrize("role", [Role.USER, Role.MANAGER])

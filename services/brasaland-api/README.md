@@ -18,6 +18,7 @@ Brasaland's central API, built with FastAPI and organized by domain as described
 - **Incident manager (branch `feature/incident-manager`):** creation, filtered list, detail, status changes and metrics. See [Centralized incident manager](#centralized-incident-manager).
 - **TinyDB to Supabase (PR 6, branch `feature/tinydb-to-supabase`):** suppliers and the incident manager move to Supabase (migration 009, copied with `uv run copy-tinydb`), inventory entries are linked to the directory (`supplier_id`), and there is a rate history and consolidated purchases. See [`suppliers` domain](#suppliers-domain) and [Copy from TinyDB](#copy-from-tinydb-uv-run-copy-tinydb).
 - **Telemetry (branches `feature/telemetry-capture` and `feature/telemetry-storage`):** `POST /telemetry/events` validates each event of the backoffice batches on its own, stores the valid ones in the Supabase `telemetry_events` table with a single INSERT per batch and answers `{"received", "stored", "rejected"}`. See [Telemetry receiver](#telemetry-receiver-post-telemetryevents).
+- **Sign-up with approval and permissions by role (PR 7b, branch `feature/accounts-approval`):** a new account waits until an admin approves it, with emails to the admins and to whoever signed up, and the supplier writes and purchases are for admins and managers. See [Sign-up with approval](#sign-up-with-approval-pr-7b).
 - **Protected routes (AUTH-01):** every route requires a valid token except `POST /auth/login`, `POST /users` (sign-up), `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/reset-password/validate` (all three from AUTH-03), `GET /health` and `POST /telemetry/events` (telemetry receiver). That includes the 7 `incidents` routes (2 from the analyzer and 5 from the manager) the 7 `suppliers` routes, the `procurement` one and the 9 `inventory` routes (the 6 of the briefing, `GET /price-alerts` and the `PUT` and `DELETE` of the minimums per location), which are protected when their routers are registered in `main.py`. A test walks the OpenAPI schema and fails if a new route is accidentally left unprotected.
 - **Storage:**
   - The latest incident analysis is kept in memory and is lost when the API restarts.
@@ -72,9 +73,9 @@ The API **does not start** if `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` or `DA
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Yes | Minutes an access token is valid (integer greater than 0) |
 | `DATABASE_URL` | Yes | Supabase PostgreSQL connection string (inventory, suppliers, manager incidents, telemetry and reports): **Connect → Session pooler** (works over IPv4), with the database password instead of `[YOUR-PASSWORD]`. **It is a secret: it only goes in `.env`.** It must start with `postgresql://`; the API uses the psycopg2 driver. Special characters in the password (`@`, `:`, `/`, `#`…) must be URL-encoded (`%40`…) |
 | `AUTH_DB_PATH` | No | TinyDB file for users and profiles; defaults to `storage/auth-db.json` |
-| `RESEND_API_KEY` | No | [Resend](https://resend.com/api-keys) API key with "Sending access". **It is a secret: it only goes in `.env`.** Without it, the API starts, logs a warning and does not send password reset emails |
+| `RESEND_API_KEY` | No | [Resend](https://resend.com/api-keys) API key with "Sending access". **It is a secret: it only goes in `.env`.** Without it, the API starts, logs a warning and does not send password reset or sign-up approval emails |
 | `EMAIL_FROM` | No | Sender of the emails; defaults to `Brasaland <onboarding@resend.dev>`. Without a verified domain in Resend, that sender only delivers to the Resend account's email |
-| `FRONTEND_URL` | No | Backoffice address, used for the `<FRONTEND_URL>/reset-password?token=...` link; defaults to `http://localhost:3001`. Its origin is also the only one allowed by the `/telemetry` CORS |
+| `FRONTEND_URL` | No | Backoffice address, used for the `<FRONTEND_URL>/reset-password?token=...` link and the sign-up approval email links (`/cuentas?estado=pendiente` and `/login`, PR 7b); defaults to `http://localhost:3001`. Its origin is also the only one allowed by the `/telemetry` CORS |
 | `PASSWORD_RESET_EXPIRE_MINUTES` | No | Minutes a reset link stays valid, between 15 and 60; defaults to 30. With a value outside that range, the API does not start |
 | `TELEMETRY_ENDPOINT` | No | URL of the telemetry receiver (today, `http://localhost:8000/telemetry/events`). Declared from the start to set the pattern: the API does not send events yet, so it is only validated (a full `http(s)://` URL; otherwise the API does not start) and logged at startup |
 
@@ -82,16 +83,16 @@ The API **does not start** if `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` or `DA
 
 ```bash
 uv sync --extra dev    # pytest, pytest-cov and httpx
-uv run pytest          # all 1464 tests
+uv run pytest          # all 1502 tests
 uv run pytest --cov    # with coverage of app/
 ```
 
-The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1464 tests break down as follows:
+The test plan, the suites, per-suite commands, coverage and the bugs found are in [TESTING.md](./TESTING.md). The 1502 tests break down as follows:
 
-- **Authentication unit tests (147, `tests/auth/`, ticket AUTH-088):** the logic of the 15 `auth`, `users` and `profiles` endpoints and of the tokens, without HTTP: happy path, edge case and failure mode for each. On their own, they reach 88% coverage of authentication.
+- **Authentication unit tests (166, `tests/auth/`, ticket AUTH-088):** the logic of the 15 `auth`, `users` and `profiles` endpoints and of the tokens, without HTTP: happy path, edge case and failure mode for each. On their own, they reach 88% coverage of authentication.
 - **Supplier and incident unit tests (106, `tests/suppliers/` and `tests/incidents/`, ticket API-042):** the logic of the 6 supplier endpoints and the 5 incident manager endpoints, without HTTP, with the three levels for each. On their own, they reach 84% coverage of both domains.
 - **Inventory (143, `tests/inventory/`, Milestone 5 and later):** models (tables, FKs and unique SKU enforced by the database), schemas with the briefing values, the endpoints and the service without HTTP (calculated stock, 400 without writing, `user_uuid` of the authenticated user), the seed and the query count (no N+1); and, from later tasks, the price alerts and the stock and minimums per location (PR 5). Together with the integration and SQL connection tests, the domain reaches 97% coverage.
-- **HTTP integration (547, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
+- **HTTP integration (566, `tests/integration/`, `integration` marker):** the contract with the backoffice. Every authentication, supplier, incident and inventory endpoint over HTTP (sign-in with JSON and with a form, CSV upload, status codes, error format and headers), and the 13 `incidents` and `suppliers` routes, which respond 401 without a token, or with a malformed, unsigned, expired or foreign-key token. No route is open other than the declared public ones. The serialization guard (`test_response_models.py`) requires every JSON response to be a named model (except the CSV export), no password, hash or reset token in any response, and no email in the auth flows other than `GET /auth/me` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
 - **`core` (139):** configuration from the environment (the API doesn't start without a key or without `DATABASE_URL`), the SQL connection (per-request session and psycopg2 driver), password hashing and tokens, email sending, error headers, the migrations (RLS and the briefing values in 009), the copy from TinyDB, and the dependencies between suppliers, inventory and procurement.
 - **`incidents` (51, `tests/domains/`):** the CSV analyzer service and the incident manager (model with the exact values, and repository: lifecycle, filters, `/summary` and the seed without duplicates). The console script (`scripts/incident-report/`) also tests the CSV rules.
 - **`suppliers` (66, `tests/domains/`):** the model with the briefing values, the seeder and the repository (including writes from two processes).
@@ -130,11 +131,12 @@ app/
     │   ├── models.py       # PasswordReset
     │   └── repository.py   # password_resets table
     ├── users/
-    │   ├── models.py       # Role, User, UserCreate, UserUpdate, UserPublic
+    │   ├── models.py       # Role, User, UserCreate, UserUpdate, UserPublic, UserListItem
     │   ├── database.py     # TinyDB for users and profiles (auth-db.json) with a shared lock
     │   ├── repository.py   # User reads and writes
     │   ├── service.py      # Create, get by ID or email, update, delete and authenticate
     │   ├── router.py       # /users endpoints
+    │   ├── emails.py       # Sign-up approval emails: to the admins, approved and rejected (PR 7b)
     │   ├── create_admin.py # `uv run create-admin`
     │   ├── set_location.py # `uv run set-location <email> <1-14|ninguno>`
     │   ├── exceptions.py   # DuplicateEmailError
@@ -299,9 +301,11 @@ According to the briefing, suppliers are not deleted: they are suspended. `DELET
 
 All of them answer 503 `suppliers_unavailable` if migration 009 is missing or the database fails.
 
+**Who can use them (PR 7b, D6):** any account with a session reads the directory, a supplier and its rate history; `POST`, `PATCH /rate`, `PATCH /status` and `DELETE` are for `admin` and `manager` (`require_manager_or_admin`), and any other role gets 403 `forbidden`.
+
 ### Rate history and purchases
 
-They cover two Procurement gaps in `CONTEXT.md`: the price history and the consolidated view of purchases in both markets (PR 6). Purchases belong to the `procurement` domain: `GET /api/v1/purchases?start=&end=&supplier_id=` answers 200 with the spend per supplier and currency in the period, 422 `invalid_period` and 503 `purchases_unavailable`.
+They cover two Procurement gaps in `CONTEXT.md`: the price history and the consolidated view of purchases in both markets (PR 6). Purchases belong to the `procurement` domain: `GET /api/v1/purchases?start=&end=&supplier_id=` answers 200 with the spend per supplier and currency in the period, 422 `invalid_period` and 503 `purchases_unavailable`. Only `admin` and `manager` (PR 7b): any other role gets 403 `forbidden`. The guard is applied when the router is registered in `app/main.py`, so that `procurement` does not import `auth` (domain boundary rule of PR 6).
 
 - **Rate history** (`supplier_rate_history`): one row on creation and another on every `PATCH /rate`, in the same transaction as the supplier and with the UUID of whoever recorded it. It starts with the copy from TinyDB, which only kept the current rate; those rows and the seed ones have no author.
 - **Link with the inventory:** each entry stores `supplier_id`, the directory supplier whose name matches `supplier_name` ignoring case and surrounding spaces, or `null` if it is not in the directory. `supplier_name` is kept, as the Milestone 5 briefing requires.
@@ -485,8 +489,8 @@ No route that exposes or changes sensitive data may respond without a valid sess
 
 ### Models
 
-- **`User`** stores credentials only: `id` (UUID4), `email` (unique, lowercase), `hashed_password` (bcrypt), `is_active`, `role` and `created_at`. The hash never appears in a response.
-- **`role`** only accepts `admin`, `manager` or `user`. Sign-up always creates `user`.
+- **`User`** stores credentials only: `id` (UUID4), `email` (unique, lowercase), `hashed_password` (bcrypt), `is_active`, `role`, `location_id`, `pending_approval` and `created_at`. The hash never appears in a response.
+- **`role`** only accepts `admin`, `manager` or `user`. Sign-up always creates `user`, inactive and pending approval (PR 7b).
 - **`Profile`** stores the display name and contact details: `id`, `user_id`, `name`, `phone` and `address`. It is created with the user and deleted with them. Responses only carry `name`, `phone` and `address` (`ProfileRead`): `id` is internal and the caller already knows `user_id` (see [`docs/serialization-audit.md`](../../docs/serialization-audit.md)).
 - **Password:** from 8 characters to 72 bytes (the bcrypt limit). It is hashed with libpass (`from passlib.hash import bcrypt`); plain text is never stored or compared.
 - **Other modules** reference a user by their `id`, under the name `user_uuid`. Users and profiles are not copied to other databases.
@@ -500,13 +504,13 @@ No route that exposes or changes sensitive data may respond without a valid sess
 
 | Endpoint | Access | Success | Errors |
 |---|---|---|---|
-| `POST /api/v1/auth/login` | Public | 200 `{access_token, token_type: "bearer"}` | 401 `invalid_credentials`, 403 `inactive_user`, 415, 422 |
+| `POST /api/v1/auth/login` | Public | 200 `{access_token, token_type: "bearer"}` | 401 `invalid_credentials`, 403 `pending_approval` or `inactive_user`, 415, 422 |
 | `GET /api/v1/auth/me` | Token | 200 with `id`, `email`, `role`, `location_id` (or `null`) and `profile` (`name`, `phone`, `address`, or `null`) | 401, 403 |
-| `POST /api/v1/users` | Public (sign-up) | 201 `{id, message}`: no email, credentials or profile | 409 `duplicate_email`, 422 (also if `role` is sent) |
-| `GET /api/v1/users` | Admin only | 200 with the list | 401, 403 |
+| `POST /api/v1/users` | Public (sign-up) | 201 `{id, message}`: no email, credentials or profile. The account is inactive and pending approval | 409 `duplicate_email`, 422 (also if `role` or `is_active` is sent) |
+| `GET /api/v1/users` | Admin only | 200 with the list, each account with `pending_approval` and its profile `name` | 401, 403 |
 | `GET /api/v1/users/{id}` | Own account or admin | 200 | 401, 403, 404 `user_not_found` |
-| `PUT /api/v1/users/{id}` | Own account or admin. `role`, `is_active` and `location_id` (1–14, or `null` to remove it), admin only | 200 | 401, 403, 404, 409, 422 |
-| `DELETE /api/v1/users/{id}` | Own account or admin | 200 with the deleted user (also deletes their profile) | 401, 403, 404 |
+| `PUT /api/v1/users/{id}` | Own account or admin. `role`, `is_active` and `location_id` (1–14, or `null` to remove it), admin only. `is_active: true` on a pending account approves it | 200 | 401, 403 (also if an admin deactivates themselves or removes their own admin role), 404, 409, 422 |
+| `DELETE /api/v1/users/{id}` | Own account or admin. On a pending account, it rejects it | 200 with the deleted user (also deletes their profile) | 401, 403 (also if an admin deletes their own account), 404 |
 | `GET /api/v1/profiles/me` | Token | 200 `{name, phone, address}` | 401, 404 `profile_not_found` |
 | `PUT /api/v1/profiles/me` | Token (own profile only) | 200 `{name, phone, address}` | 401, 404, 422 |
 | `GET /api/v1/profiles/{user_id}` | Own profile or admin | 200 `{name, phone, address}` | 401, 403 `forbidden`, 404 (admin only) |
@@ -517,6 +521,18 @@ No route that exposes or changes sensitive data may respond without a valid sess
 - **403 between users:** a non-admin user gets 403 when accessing another account, whether or not that ID exists, so that existing IDs are not revealed.
 - **First administrator:** `uv run create-admin` asks for the email and the password (without showing it) and creates the admin. If the email already exists, it makes that user an admin and reactivates them without changing their password. After that, an admin changes roles with `PUT /users/{id}`.
 - **Location of each account** (PR 5, gap B10 of the telemetry plan): `location_id` (1–14) sits next to the role because it is a permission. Managers and users only record inventory orders for their own location, and without one they record none; a new account has none. An admin assigns it with `PUT /users/{id}` (`{"location_id": 3}`, or `null` to remove it) or from the console with `uv run set-location ana@brasaland.com 3` (`ninguno` removes it). It does not change the role or the password. See [Who can move the stock of a location](#who-can-move-the-stock-of-a-location).
+
+### Sign-up with approval (PR 7b)
+
+`POST /users` stays public (AUTH-01 and AUTH-02 require it), but it no longer gives access: the account is born inactive and with `pending_approval: true` (decisions D4–D5b in `memory-bank/progress.md`).
+
+- **Sign-in while pending:** 403 `pending_approval`, "Tu cuenta está pendiente de aprobación.", both on `POST /auth/login` and on any request with an earlier token. A deactivated account keeps 403 `inactive_user`.
+- **Approve:** `PUT /users/{id}` with `{"is_active": true}` (usually with `role` and `location_id`) clears the mark. The person who signed up gets an email with their role, their location and the link to `<FRONTEND_URL>/login`.
+- **Reject:** `DELETE /users/{id}` of a pending account deletes it and emails "Tu solicitud de acceso a Brasaland no fue aprobada, ponte en contacto con un administrador."
+- **Notice to the admins:** each sign-up emails every active admin with the name and email of the new account and a link to `<FRONTEND_URL>/cuentas?estado=pendiente`. The email has no one-click approve or reject actions: that would be a token able to activate accounts. The backoffice also shows admins the number of pending accounts.
+- **Emails** (`app/domains/users/emails.py`) go out with `send_safely` after responding: a provider failure only goes to the log and never blocks the sign-up, the approval or the rejection. Without `RESEND_API_KEY`, nothing is sent.
+- **An admin cannot lock themselves out:** they cannot deactivate their own account, remove their own `admin` role or delete their account (403 `forbidden`), so there is always someone who can administer.
+- **Accounts stored before PR 7b** do not have the field and count as approved. `uv run create-admin` creates active accounts.
 
 ### Password reset and change
 
@@ -538,7 +554,7 @@ Ticket AUTH-03. Emails are sent with [Resend](https://resend.com), chosen over S
 
 ### Try it in `/docs`
 
-1. `POST /api/v1/users` with `{"email": "...", "password": "..."}`.
+1. `POST /api/v1/users` with `{"email": "...", "password": "..."}`. The account waits for approval: an admin activates it with `PUT /api/v1/users/{id}` and `{"is_active": true}` (or from `/cuentas` in the backoffice). For the first admin, use `uv run create-admin`.
 2. **Authorize** button: type the email in `username`, and the password. You can also call `POST /api/v1/auth/login` and copy the `access_token`.
 3. Call `GET /api/v1/auth/me`: it responds with your email, role and profile. Without a token it responds 401.
 

@@ -12,10 +12,12 @@ import { toUserMessage } from "@/lib/error-message";
 interface RateEditorProps {
   supplier: Supplier;
   onUpdated: (supplier: Supplier) => void;
+  // Sin permiso (rol user, PR 7b), solo se muestra la tarifa.
+  canEdit: boolean;
 }
 
 // Muestra la tarifa vigente y la fecha de su último cambio, y permite editarla en la misma fila.
-export default function RateEditor({ supplier, onUpdated }: RateEditorProps) {
+export default function RateEditor({ supplier, onUpdated, canEdit }: RateEditorProps) {
   const inputId = useId();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
@@ -50,14 +52,16 @@ export default function RateEditor({ supplier, onUpdated }: RateEditorProps) {
       <div className="flex flex-col items-start gap-1">
         <span className="font-semibold text-black">{formatRate(supplier.rate_per_unit, supplier.currency)}</span>
         <span className="text-xs text-gray-600">Actualizada: {formatDateTime(supplier.updated_at)}</span>
-        <button
-          type="button"
-          onClick={startEditing}
-          aria-label={`Actualizar la tarifa de ${supplier.name}`}
-          className="text-xs font-semibold text-red-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
-        >
-          Actualizar tarifa
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={startEditing}
+            aria-label={`Actualizar la tarifa de ${supplier.name}`}
+            className="text-xs font-semibold text-red-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
+          >
+            Actualizar tarifa
+          </button>
+        )}
       </div>
     );
   }

@@ -1,7 +1,9 @@
 """Endpoints de compras (PR 6). Solo traducen HTTP y delegan en `purchases.py`.
 
 Si la base no responde (o falta la migración 009, que añade `supplier_id` a las entradas), responden
-503 `purchases_unavailable`; el detalle solo va al log.
+503 `purchases_unavailable`; el detalle solo va al log. Solo admin o gerente (matriz de permisos D6 del
+PR 7b): la guarda se aplica al registrar el router en `app/main.py`, para que este dominio no importe otros
+fuera de su `service.py` (prueba `tests/core/test_domain_boundaries.py`).
 """
 
 from datetime import date
@@ -27,6 +29,7 @@ router = APIRouter(prefix="/purchases", tags=["procurement"])
     "",
     response_model=PurchasesSummary,
     responses={
+        403: {"description": "Solo administradores y gerentes (`forbidden`)"},
         422: {"description": "Período no válido (`invalid_period` o `invalid_request`)"},
         503: {"description": "La base de datos no respondió (`purchases_unavailable`)"},
     },

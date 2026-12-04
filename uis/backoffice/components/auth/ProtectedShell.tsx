@@ -4,19 +4,26 @@ import Button from "@/components/Button";
 import ErrorMessage from "@/components/ErrorMessage";
 import Header from "@/components/Header";
 import LoadingMessage from "@/components/LoadingMessage";
+import { usePathname } from "next/navigation";
 import AccountMenu from "@/components/auth/AccountMenu";
+import NoPermission from "@/components/auth/NoPermission";
 import { useSession } from "@/hooks/useSession";
+import { hasRole } from "@/lib/auth/permissions";
+import { rolesForPath, sectionsForRole } from "@/lib/tools";
 
 // Muestra la zona protegida solo con la sesión comprobada. Mientras tanto, ni la navegación
-// ni la página: así no se ve contenido antes de saber si hay sesión.
+// ni la página: así no se ve contenido antes de saber si hay sesión. Con sesión, el menú solo tiene las
+// herramientas del rol, y una ruta de otro rol muestra "sin permiso" en lugar de la página (PR 7b, D6).
 export default function ProtectedShell({ children }: { children: React.ReactNode }) {
-  const { status, error, refresh } = useSession();
+  const { status, error, refresh, user } = useSession();
+  const pathname = usePathname();
 
-  if (status === "authenticated") {
+  if (status === "authenticated" && user) {
+    const allowed = rolesForPath(pathname);
     return (
       <>
-        <Header account={<AccountMenu />} />
-        {children}
+        <Header account={<AccountMenu />} sections={sectionsForRole(user.role)} />
+        {allowed && !hasRole(user.role, allowed) ? <NoPermission roles={allowed} /> : children}
       </>
     );
   }

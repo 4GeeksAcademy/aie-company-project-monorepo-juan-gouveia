@@ -7,21 +7,28 @@ from pydantic import ValidationError
 from app.domains.users import service as user_service
 from app.domains.users.models import Role, UserCreate
 from app.domains.users.router import register_user
-from tests.auth.helpers import PASSWORD, raises_api_error
+from tests.auth.helpers import PASSWORD, EmailDeps, raises_api_error
 
 
-def register(store, **fields):
-    return register_user(UserCreate(**{"email": "ana@brasaland.com", "password": PASSWORD, **fields}), store=store)
+def register(store, deps: EmailDeps | None = None, **fields):
+    data = UserCreate(**{"email": "ana@brasaland.com", "password": PASSWORD, **fields})
+    return register_user(data, store=store, **(deps or EmailDeps()).register())
 
 
 # --- Camino feliz ---------------------------------------------------------------------------
 
 
-def test_reg_f1_creates_active_user_with_hashed_password_and_profile(auth_store):
+def test_reg_f1_creates_pending_user_with_hashed_password_and_profile(auth_store):
     created = register(auth_store, email="  Ana@Brasaland.COM ", name="Ana Gómez", phone="+57 300", address="Calle 1")
 
     stored = auth_store.users.get(created.id)
-    assert (stored.email, stored.role, stored.is_active) == ("ana@brasaland.com", Role.USER, True)
+    # PR 7b: nace inactiva y pendiente de aprobación.
+    assert (stored.email, stored.role, stored.is_active, stored.pending_approval) == (
+        "ana@brasaland.com",
+        Role.USER,
+        False,
+        True,
+    )
     assert stored.hashed_password != PASSWORD
     assert bcrypt.identify(stored.hashed_password)
     assert bcrypt.verify(PASSWORD, stored.hashed_password)
@@ -34,7 +41,10 @@ def test_reg_f2_response_is_only_id_and_message(auth_store):
     created = register(auth_store, name="Ana Gómez")
 
     # Ni el email ni el perfil que se acaban de enviar, ni credenciales (docs/serialization-audit.md, U1).
-    assert created.model_dump() == {"id": created.id, "message": "Cuenta creada."}
+    assert created.model_dump() == {
+        "id": created.id,
+        "message": "Tu cuenta está creada y pendiente de aprobación. Te avisaremos por correo.",
+    }
 
 
 # --- Casos límite ---------------------------------------------------------------------------
