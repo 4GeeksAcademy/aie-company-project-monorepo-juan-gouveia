@@ -228,7 +228,7 @@ export const TELEMETRY_CATALOG: Readonly<Record<string, CatalogEntry>> = {
     ]
   },
   "login_failed": {
-    "version": "2.0.0",
+    "version": "2.1.0",
     "required": [
       "failure_reason"
     ],

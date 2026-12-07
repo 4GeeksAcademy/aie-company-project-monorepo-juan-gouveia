@@ -56,6 +56,8 @@ describe("login", () => {
   it.each([
     [new ApiError("x", 401, "invalid_credentials"), "invalid_credentials"],
     [new ApiError("x", 403, "inactive_user"), "inactive_user"],
+    [new ApiError("x", 403, "pending_approval"), "pending_approval"],
+    [new ApiError("x", 403, "forbidden"), null],
     [new ApiError("x", 0, "network_error"), "network_error"],
     [new ApiError("x", 502, "api_unavailable"), "network_error"],
     [new ApiError("x", 504, "api_timeout"), "network_error"],
@@ -72,6 +74,15 @@ describe("login", () => {
 
     expect(tracked).toEqual([{ eventType: "login_failed", properties: { failure_reason: "invalid_credentials" }, requestId: requestIdOf(0) }]);
     expect(JSON.stringify(tracked)).not.toContain("ana@brasaland.com");
+  });
+
+  it("el login de una cuenta pendiente de aprobación emite login_failed con pending_approval", async () => {
+    fetchMock.mockResolvedValue(json({ error: { code: "pending_approval", message: "Tu cuenta está pendiente de aprobación." } }, 403));
+
+    await expect(login("nora@brasaland.com", "secreto")).rejects.toBeInstanceOf(ApiError);
+
+    expect(tracked).toEqual([{ eventType: "login_failed", properties: { failure_reason: "pending_approval" }, requestId: requestIdOf(0) }]);
+    expect(JSON.stringify(tracked)).not.toContain("nora@brasaland.com");
   });
 
   it("login_succeeded se emite al validar la sesión, una vez, con el rol y el requestId del login", async () => {

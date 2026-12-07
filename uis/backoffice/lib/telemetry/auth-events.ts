@@ -48,15 +48,18 @@ export function onSessionValidated(role: Role, locationId: number | null = null)
   }
 }
 
-// --- login_failed (2.0.0) -----------------------------------------------------------------------
-// Motivo del fallo: credenciales incorrectas (401), cuenta desactivada (403 `inactive_user`) o una
-// petición que no llegó a la API (sin conexión, o 502/504 del intermediario). Otros errores (un 422
+// --- login_failed (2.1.0) -----------------------------------------------------------------------
+// Motivo del fallo: credenciales incorrectas (401), cuenta desactivada (403 `inactive_user`), cuenta
+// pendiente de aprobación (403 `pending_approval`, desde la 2.1.0) o una petición que no llegó a la API (sin conexión, o 502/504 del intermediario). Otros errores (un 422
 // por un email mal formado, que ya frena el formulario) no son un intento de login fallido.
 
-export function loginFailureReason(error: unknown): "invalid_credentials" | "inactive_user" | "network_error" | null {
+export type LoginFailureReason = "invalid_credentials" | "inactive_user" | "pending_approval" | "network_error";
+
+export function loginFailureReason(error: unknown): LoginFailureReason | null {
   if (!(error instanceof ApiError)) return null;
   if (error.status === 401) return "invalid_credentials";
   if (error.status === 403 && error.code === "inactive_user") return "inactive_user";
+  if (error.status === 403 && error.code === "pending_approval") return "pending_approval";
   if (error.status === 0 || error.status === 502 || error.status === 504) return "network_error";
   return null;
 }
