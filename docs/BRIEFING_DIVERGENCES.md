@@ -1323,7 +1323,7 @@ Las decisiones (C1 a C9) se tomaron con el desarrollador el 19 de noviembre de 2
 | Ruta del receptor | `POST /telemetry/events` | `POST /telemetry/events`, fuera de `/api/v1`, pública, con CORS solo para el backoffice | Coincide con la consigna; se aparta de la convención `/api/v1` de la API |
 | Ubicación del servicio | `uis/backoffice/src/services/telemetry.ts` (o equivalente) | `uis/backoffice/lib/telemetry/` | El backoffice no tiene `src/`; sus clientes viven en `lib/` |
 | Campos de `TelemetryEvent` | 8 campos del envelope | Los 8, más `source` y `environment` | Son parte del envelope aprobado en el plan |
-| Motivos de `login_failed` | `invalid_credentials`, `session_expired`, `network_error` | `invalid_credentials`, `inactive_user`, `network_error`; la sesión caducada es `session_expired` | Un intento de login no caduca; la cuenta desactivada sí es un motivo real |
+| Motivos de `login_failed` | `invalid_credentials`, `session_expired`, `network_error` | `invalid_credentials`, `inactive_user`, `network_error`; la sesión caducada es `session_expired`. Desde la 2.1.0, también `pending_approval` | Un intento de login no caduca; la cuenta desactivada y, desde el registro con aprobación, la pendiente sí son motivos reales |
 | Alcance | "Cada evento de tu catálogo" / "tantas como te alcance el día" | 34 de 44; 10 esperan al emisor de la API | Sin control en el backoffice o con datos que solo tiene el servidor |
 | Datos provisionales de los obligatorios | Mínimos por local, país del local, id del proveedor | Umbral de stock bajo por unidad sobre el stock global; país del ingrediente; id del directorio por nombre | Brechas B3, B7 y B8 del plan, abiertas entonces (B3 se cerró en el PR 5) |
 | `direct_stock_edit_rejected` | Un usuario intenta modificar el stock directamente | Acción "Ajustar stock" que envía el cambio real y recibe el 405 | El backoffice no tenía ninguna forma de intentarlo |
@@ -1362,11 +1362,13 @@ Los demás módulos del servicio son internos:
 
 El enunciado enumera los 8 campos del envelope. El plan aprobado añade `source` (emisor) y `environment` (para no mezclar datos de prueba, como las semillas `VOL-`, con los reales). El modelo los incluye todos con sus tipos y dominios, y no admite campos extra. Así se reutiliza sin cambios cuando el receptor guarde los eventos. Una prueba valida con él los 44 ejemplos de `event-schemas.json`.
 
-### 5. Motivos de `login_failed` (esquema 2.0.0)
+### 5. Motivos de `login_failed` (esquema 2.0.0, ampliado en la 2.1.0)
 
 La actividad adicional pone como ejemplos de motivo `invalid_credentials`, `session_expired` y `network_error`. Un intento de login no puede fallar por sesión caducada: ese hecho es `session_expired`, un evento propio que emite `apiFetch` ante un 401 `token_expired`. Los motivos son, por tanto, `invalid_credentials` (401), `inactive_user` (403, la cuenta desactivada) y `network_error` (sin conexión, o 502/504 del intermediario).
 
 El esquema del plan exigía además `account_fingerprint` (HMAC del email con una clave del servidor) y `client_network` (IP truncada). El navegador no puede calcularlos sin enviar el email, así que la versión 2.0.0 los quita. Volverán con el emisor de la API.
+
+**Cambio posterior (2.1.0, 2026-12-07):** el registro con aprobación (PR 7b) añadió un motivo real que la actividad no prevé: el login de una cuenta que espera aprobación responde 403 `pending_approval`. La 2.1.0 lo admite en `failure_reason`, para que esos intentos no queden fuera de la tasa de fallos del reporte técnico (plan de telemetría, §19).
 
 ### 6. Alcance: 34 de los 44 eventos
 
@@ -2370,7 +2372,7 @@ Salen con Resend, como el restablecimiento de contraseña (AUTH-03), y con `send
 
 - **El Talent Pipeline Tracker y las pruebas de funciones solo se limitan en la interfaz:** el tracker llama a una API de terceros y `/funciones` usa datos locales, así que no hay guarda en la API de Brasaland que aplicar.
 - **Un cambio de rol con la sesión abierta:** la API lo aplica en la petición siguiente, porque lee el rol en cada una; el menú cambia cuando el backoffice vuelve a pedir `GET /auth/me` (al recargar o al iniciar sesión en otra pestaña).
-- **Sin `login_failed` para las cuentas pendientes:** su esquema no tiene ese motivo, y añadirlo cambiaría el esquema de telemetría. Un intento de login de una cuenta pendiente no emite evento.
+- ~~**Sin `login_failed` para las cuentas pendientes**~~: resuelto en `login_failed` 2.1.0 (2026-12-07), con el motivo `pending_approval` (sección 5 de la telemetría y §19 del plan).
 - **La aprobación depende de que haya un admin activo:** sin ninguno, nadie recibe el aviso. El primero se crea con `uv run create-admin`, que crea cuentas activas.
 
 ### Verificación

@@ -43,6 +43,18 @@ def test_an_integer_written_with_a_decimal_point_is_still_an_integer():
     assert check("inbound_order_created", order_id=7824.0) is None
 
 
+@pytest.mark.parametrize("reason", ["invalid_credentials", "inactive_user", "pending_approval", "network_error"])
+def test_login_failed_accepts_each_reason_of_its_schema(reason):
+    # `pending_approval` llega con la 2.1.0: el login de una cuenta que espera aprobación (403).
+    assert check("login_failed", failure_reason=reason) is None
+
+
+def test_login_failed_rejects_a_reason_outside_its_schema():
+    assert check("login_failed", failure_reason="session_expired") == (
+        "properties.failure_reason: fuera de los valores permitidos"
+    )
+
+
 def test_strings_are_checked_against_their_length_and_pattern():
     assert check("frontend_error_captured", error_name="E" * 61) == (
         "properties.error_name: más largo que 60 caracteres"

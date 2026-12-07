@@ -210,11 +210,11 @@ TELEMETRY_CATALOG: dict[str, CatalogEntry] = {
         message="Inicio de sesión ({user_role})",
     ),
     "login_failed": CatalogEntry(
-        version="2.0.0",
+        version="2.1.0",
         required=("failure_reason",),
         allowed=("failure_reason",),
         rules={
-            "failure_reason": {"type": "string", "enum": ("invalid_credentials", "inactive_user", "network_error")},
+            "failure_reason": {"type": "string", "enum": ("invalid_credentials", "inactive_user", "pending_approval", "network_error")},
         },
         level="warn",
         value=None,

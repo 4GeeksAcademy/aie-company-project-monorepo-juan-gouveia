@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:brasaland:telemetry:event-schemas:1.4.0",
+  "$id": "urn:brasaland:telemetry:event-schemas:1.5.0",
   "title": "Brasaland — esquemas de eventos de telemetría",
   "description": "Un evento válido cumple exactamente uno de los esquemas de `definitions/events` (por su `event_type`). Cada evento comparte el envelope de `definitions/envelope`, y su `properties` solo admite las claves de su allowlist (`additionalProperties: false`). Las claves `x-*` son anotaciones documentales (clasificación, categoría, emisor, disparo, datos sensibles, entrega y, para la tabla `telemetry_events`, `x-level`, `x-value` y `x-message`): los validadores de draft-07 las ignoran. Documentación: telemetry-plan.md.",
   "definitions": {
@@ -1455,7 +1455,7 @@
         "x-classification": "oportunidad",
         "x-category": "autenticacion",
         "x-emitter": "browser",
-        "x-trigger": "En el formulario de login, al recibir 401 `invalid_credentials` o 403 `inactive_user` de `POST /api/v1/auth/login`, o cuando la petición no llega a la API (`network_error`: fallo de red, o 502/504 del intermediario).",
+        "x-trigger": "En el formulario de login, al recibir 401 `invalid_credentials`, 403 `inactive_user` o 403 `pending_approval` de `POST /api/v1/auth/login`, o cuando la petición no llega a la API (`network_error`: fallo de red, o 502/504 del intermediario).",
         "x-pii": "Ninguno. El email y la contraseña escritos nunca se emiten, ni nada derivado de ellos. `userId` es `null` aunque la cuenta exista. La huella de la cuenta (`account_fingerprint`) y la red (`client_network`) salen en la 2.0.0: el navegador no puede calcularlas sin enviar el email; vuelven con el emisor de la API.",
         "x-delivery": {
           "mode": "stream",
@@ -1476,7 +1476,7 @@
             "const": "login_failed"
           },
           "schemaVersion": {
-            "const": "2.0.0"
+            "const": "2.1.0"
           },
           "source": {
             "const": "browser"
@@ -1492,9 +1492,10 @@
                 "enum": [
                   "invalid_credentials",
                   "inactive_user",
+                  "pending_approval",
                   "network_error"
                 ],
-                "description": "Motivo: credenciales incorrectas, cuenta inactiva o petición que no llegó a la API."
+                "description": "Motivo: credenciales incorrectas, cuenta desactivada, cuenta pendiente de aprobación o petición que no llegó a la API."
               }
             },
             "additionalProperties": false
@@ -1507,7 +1508,7 @@
             "sessionId": "0f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19",
             "userId": null,
             "event_type": "login_failed",
-            "schemaVersion": "2.0.0",
+            "schemaVersion": "2.1.0",
             "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
             "properties": {
               "failure_reason": "invalid_credentials"

@@ -110,7 +110,7 @@ describe("envelope", () => {
     track("login_failed", { failure_reason: "invalid_credentials" });
     await jest.advanceTimersByTimeAsync(10_000);
 
-    expect(sentEvents()[0].schemaVersion).toBe("2.0.0");
+    expect(sentEvents()[0].schemaVersion).toBe("2.1.0");
   });
 
   it("requestId es el de la llamada a la API que originó el evento", async () => {

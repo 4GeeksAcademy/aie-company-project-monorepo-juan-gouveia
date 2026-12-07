@@ -196,7 +196,7 @@ Eventos propuestos por este plan, agrupados por categoría. Para cada uno: emiso
 
 - **`login_succeeded`** — Navegador, al recibir la respuesta de la API — `POST /auth/login` emite un token.
   *"Capturamos `login_succeeded` porque necesitamos saber cuántos usuarios de cada rol usan el backoffice y en qué franjas horarias, lo que nos permite tomar la decisión de planificar capacitación para los roles que apenas lo usan y concentrar las ventanas de mantenimiento en las horas sin actividad."* — Jake y Nicolás.
-- **`login_failed`** — Navegador, al recibir la respuesta de la API — `POST /auth/login` responde 401 `invalid_credentials` o 403 `inactive_user`.
+- **`login_failed`** — Navegador, al recibir la respuesta de la API — `POST /auth/login` responde 401 `invalid_credentials`, 403 `inactive_user` o 403 `pending_approval`.
   *"Capturamos `login_failed` porque necesitamos saber cuántos intentos fallidos hay por día y si se concentran en una misma cuenta en poco tiempo (posible fuerza bruta) o se reparten (olvido de contraseña), lo que nos permite tomar la decisión de añadir bloqueo temporal por intentos o de promover la recuperación de contraseña."* — Nicolás.
 - **`session_expired`** — Navegador, al recibir la respuesta de la API — una petición llega con un token caducado (401 `token_expired`).
   *"Capturamos `session_expired` porque necesitamos saber con qué frecuencia la sesión caduca en mitad del trabajo de un operador, lo que nos permite tomar la decisión de ajustar `ACCESS_TOKEN_EXPIRE_MINUTES` o de implementar la renovación del token."* — Nicolás.
@@ -671,7 +671,7 @@ Ningún componente llama a `track()` por su cuenta: los eventos salen de la capa
 | `order_validation_failed` | Oportunidad | `lib/api-client.ts` → `api-events.ts` | 422 o 404 al registrar una orden |
 | `outbound_order_rejected` | Oportunidad | `lib/inventory.ts` (`createExit`) | 400 `insufficient_stock` |
 | `login_succeeded` | Oportunidad | `lib/auth/api.ts` (`login`) + `components/auth/SessionProvider.tsx` | Al validar la sesión tras un login (el rol llega con `/auth/me`) |
-| `login_failed` | Oportunidad | `lib/auth/api.ts` (`login`) | 401, 403 `inactive_user` o la petición no llega a la API |
+| `login_failed` | Oportunidad | `lib/auth/api.ts` (`login`) | 401, 403 `inactive_user` o `pending_approval` (desde la 2.1.0), o la petición no llega a la API |
 | `session_expired` | Oportunidad | `lib/api-client.ts` → `api-events.ts` | 401 `token_expired` |
 | `auth_token_rejected` | Oportunidad | `lib/api-client.ts` → `api-events.ts` | 401 `invalid_token` o `session_revoked` |
 | `logout_completed` | Oportunidad | `components/auth/SessionProvider.tsx` (`logout`) | "Cerrar sesión", antes de borrar el token |
@@ -1088,9 +1088,9 @@ Un intento de inicio de sesión falla.
 | | |
 |---|---|
 | **Clasificación** | Oportunidad identificada |
-| **Versión** | `2.0.0` |
+| **Versión** | `2.1.0` |
 | **Emisor** | Navegador (`source: browser`) |
-| **Se emite** | En el formulario de login, al recibir 401 `invalid_credentials` o 403 `inactive_user` de `POST /api/v1/auth/login`, o cuando la petición no llega a la API (`network_error`: fallo de red, o 502/504 del intermediario). |
+| **Se emite** | En el formulario de login, al recibir 401 `invalid_credentials`, 403 `inactive_user` o 403 `pending_approval` de `POST /api/v1/auth/login`, o cuando la petición no llega a la API (`network_error`: fallo de red, o 502/504 del intermediario). |
 | **`userId`** | `null`: la petición no está autenticada. |
 | **`sessionId`** | Sesión del navegador: se crea al iniciar sesión; `null` en las vistas públicas (antes del login). |
 | **`requestId`** | Id de la llamada a la API que confirma o rechaza el hecho (`X-Request-Id`, creado por `lib/api-client.ts`). |
@@ -1101,7 +1101,7 @@ Un intento de inicio de sesión falla.
 
 | Propiedad | Tipo | Obligatoria | Descripción |
 |---|---|---|---|
-| `failure_reason` | enum: `invalid_credentials`, `inactive_user`, `network_error` | sí | Motivo: credenciales incorrectas, cuenta inactiva o petición que no llegó a la API. |
+| `failure_reason` | enum: `invalid_credentials`, `inactive_user`, `pending_approval`, `network_error` | sí | Motivo: credenciales incorrectas, cuenta desactivada, cuenta pendiente de aprobación o petición que no llegó a la API. |
 
 #### `session_expired`
 
@@ -2006,3 +2006,12 @@ Cierra las brechas B3 y B10 (§12). El stock pasa a ser por local en todo lo ope
 - **`direct_stock_edit_rejected`.** `location_id` es el local de la orden si la petición lo trae y, si no, el de la cuenta que lo intentó (`location_id` de `GET /auth/me`, que el navegador guarda con el rol). Su versión no cambia: la propiedad ya existía, opcional, con ese mismo sentido.
 - **Pipeline.** Cuenta los `stock_threshold_triggered` por local y semana sin mirar la versión, así que acepta la 2.0.0 sin cambios. Las semanas anteriores al despliegue del PR 5 se midieron con el criterio provisional (stock global y umbral por unidad); la versión de cada evento lo distingue.
 - **Catálogo:** `urn:brasaland:telemetry:event-schemas:1.4.0`. Los catálogos generados de la API (`uv run telemetry-catalog`) y del backoffice (`npm run telemetry:catalog`) se regeneran con él.
+
+## 19. Login de una cuenta pendiente de aprobación
+
+Desde el registro con aprobación (PR 7b), una cuenta nueva no entra hasta que un admin la activa, y su login responde 403 `pending_approval`. El esquema no tenía ese motivo, así que esos intentos no emitían ningún evento.
+
+- **`login_failed` 2.1.0.** `failure_reason` admite `pending_approval`. Sube la versión menor, como `api_connection_failed` 1.1.0 al admitir `api_timeout` (§13.5): ningún valor anterior deja de ser válido. El evento sigue sin el email ni nada derivado de él, y `userId` sigue siendo `null`.
+- **Reporte técnico.** `auth_failure_rate` (§16.2) cuenta ya estos intentos, como fallidos. Antes no aparecían ni en los intentos ni en los fallos; un día con cuentas recién registradas que prueban a entrar sube la tasa. El motivo de cada fila distingue un intento de una cuenta pendiente de un posible ataque.
+- **Pestañas abiertas antes del cambio.** Siguen enviando la 2.0.0, sin `pending_approval`; el receptor la acepta, porque comprueba las propiedades y sus reglas, no la versión (§18).
+- **Catálogo:** `urn:brasaland:telemetry:event-schemas:1.5.0`. Los catálogos generados de la API (`uv run telemetry-catalog`) y del backoffice (`npm run telemetry:catalog`) se regeneran con él.
